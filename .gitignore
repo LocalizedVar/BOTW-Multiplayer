@@ -1,0 +1,8 @@
+# Game binaries and dumps: copyrighted, never commit.
+*.nso
+*.npdm
+*.sav
+# Build products.
+build/
+__pycache__/
+*.pyc
