@@ -13,5 +13,6 @@ void Close(int connection);
 int LastError();                                           // for the log
 uint64_t Milliseconds();                                   // never goes back
 void Sleep(unsigned ms);
+void Random(void* to, size_t size);                        // that nobody can guess
 
 }  // namespace mp::network

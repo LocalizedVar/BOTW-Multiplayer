@@ -5,10 +5,40 @@
 #include <atomic>
 #include "network.hpp"
 #include "../shared/protocol.hpp"
+#include "../shared/sha256.hpp"
 
 namespace mp {
 
-enum class State : uint32_t { Offline, Connecting, Online, Refused };
+// NeedsPassword: Known() says whether the player has one here; go on with GivePassword().
+enum class State : uint32_t { Offline, Connecting, NeedsPassword, Online, Refused };
+
+inline constexpr unsigned kMostOthers = 63;
+
+struct Other { uint32_t number; char player[kMaxName + 1]; bool placed; Place place; uint32_t news; };       // `news` counts the places received
+
+// The game's side of saves the server keeps. All of it is called on the client's thread.
+class SaveStore {
+public:
+    virtual void Clear() = 0;                              // forget everything: the server's files follow
+    virtual bool Put(const char* file, size_t at, const uint8_t* data, size_t size, size_t whole) = 0;
+    virtual void Ready() = 0;                              // all are there; the game may read them
+    // What the game has written since. True starts a round: then Next() until it returns false, Get() for the content.
+    virtual bool Changed() = 0;
+    virtual bool Next(char (&file)[64], size_t& size) = 0;
+    virtual size_t Get(size_t at, uint8_t* to, size_t most) = 0;
+    virtual void Done(bool kept) = 0;                      // of the round. False: they have to be sent again
+protected:
+    ~SaveStore() = default;
+};
+
+class Lock {                                               // for a few lines at a time
+public:
+    explicit Lock(std::atomic_flag& f) : m_F(f) { while (m_F.test_and_set(std::memory_order_acquire)) network::Sleep(0); }
+    ~Lock() { m_F.clear(std::memory_order_release); }
+    Lock(const Lock&) = delete;
+private:
+    std::atomic_flag& m_F;
+};
 
 class Client {
 public:
@@ -16,34 +46,70 @@ public:
         char address[64] = "127.0.0.1";
         uint16_t port = kDefaultPort;
         char project[32] = "";                             // which mod, with its version
-        char player[32] = "Link";
-        void (*say)(const char* line) = nullptr;           // for a log; called on the client's thread
+        char player[kMaxName + 1] = "Link";
+        SaveStore* saves = nullptr;                        // null: servers that keep the saves can't be joined
+        void (*say)(const char* line) = nullptr;           // for a log. This and the next two are called on the client's thread
+        void (*show)(const char* text) = nullptr;          // for the player
+        void (*addon)(const char* channel, const uint8_t* data, size_t size) = nullptr;
         unsigned pingMs = 5000, silenceMs = 15000;         // no word from the server for that long: gone
         unsigned firstRetryMs = 1000, lastRetryMs = 15000;
+        unsigned placeMs = 66;                             // how often the others are told where we are
     };
     Setup setup;
 
     void Run();
     void Stop() { m_Stop = true; }
+    void Prepare();                                        // before each Run(): as if nothing had happened yet. Not while it runs
 
     // From any thread.
     State Now() const { return m_State; }
-    uint32_t Number() const { return m_Number; }      // the player's number on the server
+    uint32_t Number() const { return m_Number; }           // the player's number on the server
     uint32_t RoundTripMs() const { return m_RoundTrip; }
     uint32_t Pongs() const { return m_Pongs; }
+    bool Known() const { return m_Known; }
+    void GivePassword(const char* password);
+    void Why(char (&out)[kMaxText + 1]);                   // what the server said last about not letting us in; may be ""
+    bool SavesOnServer() const { return m_Mode == kTheirs; }     // means something once Online
+    void At(const Place& place);                           // where the player is
+    unsigned Others(Other* out, unsigned most);
+    bool SendAddon(const char* channel, const void* data, size_t size);    // false: offline, or too much at once
 
 private:
+    enum : uint32_t { kUnknown, kOwn, kTheirs };
+    enum class End { Gone, Over };                         // of a connection: try again, or that's it
     void Say(const char* line) { if (setup.say) setup.say(line); }
-    bool Talk(int connection);                             // until it ends. True if the server had let us in
-    bool Take(Kind kind, Reader fields);
+    void Show(const char* text) { Say(text); if (setup.show) setup.show(text); }
+    void SetWhy(const char* text);
+    void Talk(int connection);
+    bool Send(Writer& message);
+    bool Work(uint64_t now);                               // what has to be said by itself
+    bool SendSaves();
+    bool Take(Kind kind, Reader fields);                   // false: hang up
+    bool Answer(Reader& fields);
+    bool TakeSave(Kind kind, Reader& fields);
+    Other* Find(uint32_t number);
     void Wait(unsigned ms);
 
     Inbox m_In;
-    std::atomic<bool> m_Stop{false};
+    int m_Connection = -1;
+    std::atomic<bool> m_Stop{false}, m_Known{false}, m_HasPassword{false};
     std::atomic<State> m_State{State::Offline};
-    std::atomic<uint32_t> m_Number{0}, m_RoundTrip{0}, m_Pongs{0};
+    std::atomic<uint32_t> m_Number{0}, m_RoundTrip{0}, m_Pongs{0}, m_Mode{kUnknown};
     uint32_t m_PingNumber = 0;
-    uint64_t m_PingAt = 0;
+    uint64_t m_PingAt = 0, m_PlaceAt = 0, m_ReceivedAt = 0;
+    bool m_LoggedIn = false;                               // a password was sent on this connection
+    bool m_HaveSaves = false, m_Taking = false, m_Uploading = false;
+    char m_File[64] = {};                                  // of the save that is coming
+    size_t m_FileSize = 0, m_FileAt = 0;
+    uint32_t m_Files = 0;
+
+    std::atomic_flag m_Busy = ATOMIC_FLAG_INIT;            // for all below
+    char m_Password[64] = {}, m_Why[kMaxText + 1] = {};
+    Place m_Place{};
+    bool m_Placed = false;
+    Other m_Others[kMostOthers] = {};
+    uint8_t m_AddonData[32 * 1024];                        // finished frames
+    size_t m_AddonSize = 0;
 };
 
 }  // namespace mp

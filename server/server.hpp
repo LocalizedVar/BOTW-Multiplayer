@@ -4,19 +4,35 @@
 // Whatever arrives is untrusted: anyone who can reach the port can send anything.
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 #include "../shared/protocol.hpp"
+#include "accounts.hpp"
 
 namespace mp {
 
 struct ServerSetup {
+    std::string name = "BOTW server";
     std::string address = "127.0.0.1";                     // only this PC. "0.0.0.0": everyone who can reach it
     uint16_t port = kDefaultPort;                          // 0: any free one, see Port()
-    size_t mostConnections = 64;
-    unsigned helloMs = 10000, silenceMs = 30000;           // time to say hello, and to say anything afterwards
+    size_t mostPlayers = 16;
+    bool allowClientSaves = true;                          // false: a password, and the server keeps the saves
+    std::filesystem::path players = "players";             // where; only used without allowClientSaves
+    unsigned helloMs = 10000, silenceMs = 30000;           // time to get in, and to say anything afterwards
     std::function<void(const std::string&)> say = [](const std::string&) {};
+};
+
+class Events {                                             // for the plugins. Players are told by their number
+public:
+    virtual ~Events() = default;
+    virtual bool Joining(const std::string& /*player*/, const std::string& /*address*/, std::string& /*why*/) { return true; }
+    virtual void Joined(uint32_t) {}
+    virtual void Left(uint32_t) {}
+    virtual bool Moved(uint32_t, const Place&) { return true; }
+    virtual void Message(uint32_t, const char* /*channel*/, const uint8_t*, size_t) {}
+    virtual bool Saving(uint32_t, const std::string& /*file*/, const std::string& /*content*/) { return true; }
 };
 
 class Server {
@@ -26,23 +42,44 @@ public:
     Server(const Server&) = delete;
     bool Start(std::string& why);
     void Step(int waitMs);                                 // waits at most that long for something to do
+    void Listen(Events* events) { m_Events = events ? events : &m_Nobody; }
     uint16_t Port() const { return m_Port; }
-    size_t Players() const;                                // those who have said hello
+
+    // These may be called from an event, too. A player's number is never used again.
+    size_t Players() const { return Numbers().size(); }
+    std::vector<uint32_t> Numbers() const;
+    const std::string* NameOf(uint32_t player) const;
+    const Place* PlaceOf(uint32_t player) const;           // null: not in the world yet
+    void Say(uint32_t player, const std::string& text);    // 0: everyone
+    void Kick(uint32_t player, const std::string& why);
+    void Send(uint32_t player, const char* channel, const void* data, size_t size);        // 0: everyone
 
 private:
     struct Peer;
     void Accept();
     bool Read(Peer& p);                                    // false: hang up
     bool Take(Peer& p, Kind kind, Reader fields);
+    bool TakeHello(Peer& p, Kind kind, Reader& fields);
+    bool TakeLogin(Peer& p, Kind kind, Reader& fields);
+    bool TakeSave(Peer& p, Kind kind, Reader& fields);
+    bool LetIn(Peer& p);
     void Send(Peer& p, Writer& message);
+    void SendAll(uint32_t to, Writer& message, const Peer* except = nullptr);
     bool Flush(Peer& p);
-    bool Refuse(Peer& p, const char* why);
+    void MoreOfTheSave(Peer& p);
+    bool Refuse(Peer& p, const std::string& why);
+    Peer* Find(uint32_t number) const;
 
     ServerSetup m_Setup;
+    Accounts m_Accounts;
+    Events m_Nobody;
+    Events* m_Events = &m_Nobody;
     uintptr_t m_Listener;
     uint16_t m_Port = 0;
     uint32_t m_NextNumber = 1;
     std::vector<std::unique_ptr<Peer>> m_Peers;
+    struct Wrong { int times = 0; uint64_t last = 0; };
+    std::map<std::string, Wrong> m_Wrong;                  // passwords, by address
 };
 
 }  // namespace mp

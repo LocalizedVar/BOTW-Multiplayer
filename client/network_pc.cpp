@@ -2,6 +2,7 @@
 #if _WIN32
 #include "network.hpp"
 #include <chrono>
+#include <random>
 #include <thread>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -49,6 +50,7 @@ uint64_t Milliseconds() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
+void Random(void* to, size_t size) { std::random_device r; for (size_t i = 0; i < size; ++i) static_cast<uint8_t*>(to)[i] = static_cast<uint8_t>(r()); }
 void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 }  // namespace mp::network

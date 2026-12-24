@@ -7,8 +7,15 @@
 #include <string>
 #include <thread>
 #include "../client/client.hpp"
+#include "../server/config.hpp"
+#include "../server/plugins.hpp"
 #include "../server/server.hpp"
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <vector>
 
+extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 using namespace mp;
 namespace net = mp::network;
 
@@ -21,28 +28,42 @@ struct Running {                                           // a server on its ow
     std::atomic<size_t> players{0};
     std::mutex lock; std::string log;
     std::thread thread;
-    explicit Running(uint16_t port = 0, unsigned helloMs = 10000, unsigned silenceMs = 30000, size_t most = 64) {
+    std::unique_ptr<Plugins> plugins;
+    static ServerSetup Usual(uint16_t port, unsigned helloMs, unsigned silenceMs, size_t most) {
         ServerSetup s;
-        s.port = port; s.helloMs = helloMs; s.silenceMs = silenceMs; s.mostConnections = most;
+        s.port = port; s.helloMs = helloMs; s.silenceMs = silenceMs; s.mostPlayers = most;
+        return s;
+    }
+    explicit Running(uint16_t port = 0, unsigned helloMs = 10000, unsigned silenceMs = 30000, size_t most = 64) : Running(Usual(port, helloMs, silenceMs, most)) {}
+    explicit Running(ServerSetup s, const char* folder = nullptr, Events* events = nullptr) {
         s.say = [this](const std::string& l) { std::lock_guard g(lock); log += l + "\n"; };
         server = std::make_unique<Server>(s);
         std::string why;
         if (!server->Start(why)) { printf("FAIL  server: %s\n", why.c_str()); ++g_Fails; }
+        if (folder) { plugins = std::make_unique<Plugins>(*server, folder, s.say); plugins->Load(); }
+        if (events) server->Listen(events);
         thread = std::thread([this] { while (!stop) { server->Step(20); players = server->Players(); } });
     }
-    ~Running() { stop = true; thread.join(); }
+    ~Running() { stop = true; thread.join(); plugins.reset(); }
     bool Said(const char* what) { std::lock_guard g(lock); return log.find(what) != std::string::npos; }
 };
 
 struct Playing {                                           // a client on its own thread
+    static inline thread_local Playing* s_Me = nullptr;
     Client client;
+    std::mutex lock; std::string shown, addon;
     std::thread thread;
-    Playing(uint16_t port, const char* name) {
+    bool Shown(const char* what) { std::lock_guard g(lock); return shown.find(what) != std::string::npos; }
+    Playing(uint16_t port, const char* name, const char* password = "", SaveStore* saves = nullptr) {
+        client.setup.saves = saves;
+        client.GivePassword(password);
+        client.setup.show = [](const char* t) { std::lock_guard g(s_Me->lock); s_Me->shown += std::string(t) + "\n"; };
+        client.setup.addon = [](const char* c, const uint8_t* d, size_t n) { std::lock_guard g(s_Me->lock); s_Me->addon += c + std::string(":") + std::string(reinterpret_cast<const char*>(d), n); };
         client.setup.port = port;
         strcpy_s(client.setup.project, "Test 1");
         strcpy_s(client.setup.player, name);
         client.setup.pingMs = 50; client.setup.firstRetryMs = 50; client.setup.lastRetryMs = 200; client.setup.silenceMs = 600;
-        thread = std::thread([this] { client.Run(); });
+        thread = std::thread([this] { s_Me = this; client.Run(); });
     }
     ~Playing() { client.Stop(); thread.join(); }
 };
@@ -96,20 +117,220 @@ static void Messages() {
     Check(!big.Ok() && big.Size() == kMaxFrame + 2, "a message can't grow too big");
 }
 
-int main() {
-    net::Start();
-    Messages();
+
+// ---- the world -------------------------------------------------------------
+
+static Place At(const char* map, float x) { Place p{}; strcpy_s(p.map, map); p.x = x; p.y = 2; p.z = 3; p.turn = 1; p.motion = kRun; return p; }
+static Other See(Client& c, const char* name) {
+    Other all[kMostOthers];
+    const unsigned n = c.Others(all, kMostOthers);
+    for (unsigned i = 0; i < n; ++i) if (!strcmp(all[i].player, name)) return all[i];
+    return {};
+}
+static void World() {
+    Running s;
+    const uint16_t p = s.server->Port();
+    Playing a(p, "Zelda");
+    Until([&] { return a.client.Now() == State::Online; });
+    a.client.At(At("MainField", 10));
+    net::Sleep(150);
+    auto b = std::make_unique<Playing>(p, "Sidon");
+    Check(Until([&] { return See(b->client, "Zelda").place.x == 10; }), "who comes later sees where the others are");
+    b->client.At(At("Dungeon012", -5));
+    Check(Until([&] { const Other o = See(a.client, "Sidon"); return o.place.x == -5 && !strcmp(o.place.map, "Dungeon012") && o.place.motion == kRun; }), "a place reaches the others as it was");
+    Check(See(a.client, "Zelda").number == 0, "nobody sees themselves");
+    const uint32_t before = See(a.client, "Sidon").news;
+    for (int i = 0; i < 50; ++i) { b->client.At(At("MainField", static_cast<float>(i))); net::Sleep(10); }
+    for (int i = 0; i < 1500; ++i) { b->client.SendAddon("x", "y", 1); if (i % 3 == 0) net::Sleep(1); }
+    Until([&] { return See(a.client, "Sidon").place.x == 49; });
+    const uint32_t came = See(a.client, "Sidon").news - before;
+    Check(See(a.client, "Sidon").place.x == 49 && came >= 4 && came <= 12, "places are sent about 15 times a second, and the last one arrives");
+    b.reset();
+    Check(Until([&] { return See(a.client, "Sidon").number == 0; }), "who leaves is gone for the others");
+    Check(!s.Said("gone silent") && !a.Shown("Connection lost"), "hundreds of messages, and nobody was taken for silent");
+    Writer bad(Kind::Here);
+    Place far = At("MainField", 1);
+    far.x = std::bit_cast<float>(0x7fc00000u);
+    bad.Where(far);
+    Check(Gone(Raw(p, Hello(kProtocol) + std::string(reinterpret_cast<const char*>(bad.Frame()), bad.Size()))), "a place that is no number is not passed on");
+    Check(Raw(p, Hello(kProtocol, "a/../b")).find("A name has") != std::string::npos, "a name that is no name is refused");
+    Playing again(p, "zelda");
+    Check(Until([&] { return a.client.Now() == State::Refused && again.client.Now() == State::Online; }), "the same player from the same PC takes the old place");
+}
+
+// ---- logins and saves ------------------------------------------------------
+
+struct Store final : SaveStore {
+    std::mutex lock;
+    std::map<std::string, std::string> files, changed, round;
+    bool ready = false; int clears = 0, kept = 0;
+    std::map<std::string, std::string>::iterator at;
+    std::string current;
+    void Clear() override { std::lock_guard g(lock); files.clear(); ++clears; }
+    bool Put(const char* f, size_t at_, const uint8_t* d, size_t n, size_t whole) override {
+        std::lock_guard g(lock);
+        std::string& s = files[f];
+        s.resize(whole);
+        if (n) memcpy(s.data() + at_, d, n);
+        return at_ + n <= whole;
+    }
+    void Ready() override { std::lock_guard g(lock); ready = true; }
+    bool Changed() override { std::lock_guard g(lock); if (changed.empty()) return false; round = std::move(changed); changed.clear(); at = round.begin(); return true; }
+    bool Next(char (&f)[64], size_t& n) override {
+        std::lock_guard g(lock);
+        if (at == round.end()) return false;
+        strcpy_s(f, at->first.c_str());
+        current = at->second;
+        n = current.size();
+        ++at;
+        return true;
+    }
+    size_t Get(size_t from, uint8_t* to, size_t most) override { const size_t n = std::min(most, current.size() - from); memcpy(to, current.data() + from, n); return n; }
+    void Done(bool ok) override { std::lock_guard g(lock); if (ok) ++kept; else for (auto& [k, v] : round) changed.emplace(k, v); round.clear(); at = round.end(); }
+    void Write(const char* f, std::string c) { std::lock_guard g(lock); files[f] = c; changed[f] = std::move(c); }
+    bool Is(const char* f, const std::string& c) { std::lock_guard g(lock); return ready && files.contains(f) && files[f] == c; }
+    template <class T> T Look(T Store::* m) { std::lock_guard g(lock); return this->*m; }
+};
+
+static void Hashes() {
+    const auto hex = [](const Digest& d) { char s[65]; for (int i = 0; i < 32; ++i) sprintf_s(s + 2 * i, 3, "%02x", d.b[i]); return std::string(s); };
+    Check(hex(Hash("abc", 3)) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 as in the standard");
+    Check(hex(Hmac("Jefe", 4).Of("what do ya want for nothing?", 28)) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", "HMAC as in RFC 4231");
+    const uint8_t salt[] = {'s', 'a', 'l', 't'};
+    Check(hex(Pbkdf2("password", salt, 4, 4096)) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a", "PBKDF2 with a known result");
+    for (const char* n : {"option.sav", "0/game_data.sav", "tracker/trackblock00.sav"}) Check(GoodSaveName(n), n);
+    bool none = true;
+    for (const char* n : {"", "/a", "a/", "../a", "a/../b", "a/b/c", "a\\b", "c:a", "a..b", ".a", "a.", "a/.b", "A"}) none = none && !GoodSaveName(n);
+    Check(none, "names that lead out of the folder are refused");
+}
+
+static ServerSetup Keeping(const std::filesystem::path& home, uint16_t port = 0) {
+    ServerSetup s;
+    s.port = port; s.allowClientSaves = false; s.players = home / "players";
+    return s;
+}
+static void Saves(const std::filesystem::path& home) {
+    std::string big(1027248, 0);
+    for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<char>(i * 7 + i / 251);
+    uint16_t port;
+    {
+        Running s(Keeping(home));
+        port = s.server->Port();
+        {
+            Store store;
+            Playing a(port, "Zelda", "", &store);
+            Check(Until([&] { return a.client.Now() == State::NeedsPassword; }) && !a.client.Known(), "a new player is asked to choose a password");
+            a.client.GivePassword("Triforce 1");
+            Check(Until([&] { return store.Look(&Store::ready); }) && store.Look(&Store::files).empty() && a.client.SavesOnServer(), "and gets in, with nothing saved yet");
+            store.Write("0/game_data.sav", big); store.Write("option.sav", "sound"); store.Write("empty.sav", "");
+            Check(Until([&] { return store.Look(&Store::kept) == 1; }), "a save is sent and kept");
+        }
+        {
+            Store store;
+            Playing a(port, "ZELDA", "wrong", &store);
+            Check(Until([&] { return a.client.Now() == State::NeedsPassword; }) && a.client.Known() && a.Shown("Wrong password") && !store.Look(&Store::ready), "a wrong password doesn't get in, and is asked for again");
+            a.client.GivePassword("Triforce 1");
+            Check(Until([&] { return store.Is("0/game_data.sav", big) && store.Is("option.sav", "sound") && store.Is("empty.sav", ""); }), "the right one does, and gets the save back as it was");
+        }
+        bool found = false;
+        for (const auto& f : std::filesystem::recursive_directory_iterator(home)) {
+            std::ifstream in(f.path(), std::ios::binary);
+            if (f.is_regular_file()) found = found || std::string(std::istreambuf_iterator<char>(in), {}).find("Triforce") != std::string::npos;
+        }
+        Check(!found, "the password is nowhere on the server's disk");
+        Check(Gone(Raw(port, Hello(kProtocol, "Zelda") + std::string("\x05\x00\x04\x01\x00\x00\x00", 7))), "nothing works before the login");
+    }
+    {
+        auto s = std::make_unique<Running>(Keeping(home, port));
+        Store store;
+        Playing a(port, "Zelda", "Triforce 1", &store);
+        Check(Until([&] { return store.Is("0/game_data.sav", big); }), "the save is there after the server was started anew");
+        s.reset();
+        Until([&] { return a.client.Now() != State::Online; });
+        store.Write("option.sav", "music");
+        net::Sleep(100);
+        s = std::make_unique<Running>(Keeping(home, port));
+        Check(Until([&] { return store.Look(&Store::kept) == 1; }) && store.Look(&Store::clears) == 1 && store.Is("option.sav", "music"), "saved while the server was away: sent when it is back, not overwritten");
+    }
+    {
+        Running s(Keeping(home, port));
+        for (int i = 0; i < 5; ++i) { Store t; Playing a(port, "Zelda", "guess", &t); Until([&] { return a.client.Now() == State::NeedsPassword; }); }
+        Store t;
+        Playing a(port, "Zelda", "Triforce 1", &t);
+        Check(Until([&] { return a.Shown("Too many wrong passwords"); }), "after five wrong ones it has to wait");
+    }
+    {
+        Running s(Keeping(home));
+        Playing a(s.server->Port(), "Impa", "x");
+        Check(Until([&] { return a.client.Now() == State::Refused; }) && a.Shown("this mod can't do that"), "a mod without saves isn't let into such a server");
+    }
+}
+
+// ---- settings and plugins --------------------------------------------------
+
+struct Strict final : Events {
+    Server* server = nullptr;
+    bool Joining(const std::string& player, const std::string&, std::string& why) override { why = "Not you"; return player != "Ganon"; }
+    bool Moved(uint32_t, const Place& p) override { return p.x < 100; }
+    void Message(uint32_t n, const char* channel, const uint8_t* d, size_t size) override { server->Send(n, channel, (std::string(reinterpret_cast<const char*>(d), size) + "!").c_str(), size + 1); }
+};
+static void Addons(const std::filesystem::path& home, const char* plugins) {
+    {
+        std::ofstream(home / "a.cfg") << "\xEF\xBB\xBF# mine\r\nport = 5\r\n  Name =  A = b \r\nAllowClientSaves = maybe\r\n";
+        Config c(home / "a.cfg");
+        Check(c.Number("Port", 7, 1, 10) == 5 && c.Text("Name", "x") == "A = b", "settings are read, whatever their spaces and capitals");
+        Check(c.Yes("AllowClientSaves", true) && c.Complaints().size() == 1, "a value that makes no sense is reported");
+        c.Text("New", "1", "What it is\nfor");
+        Config d(home / "a.cfg");
+        std::ifstream in(home / "a.cfg");
+        const std::string all(std::istreambuf_iterator<char>(in), {});
+        Check(d.Text("New", "2") == "1" && all.find("# mine") != std::string::npos && all.find("# What it is\n# for\nNew = 1") != std::string::npos, "a missing one is added, the rest stays as it was");
+    }
+    {
+        std::filesystem::create_directories(home / "plugins" / "Welcome");
+        std::filesystem::copy_file(std::filesystem::path(plugins) / "Welcome.dll", home / "plugins" / "Welcome.dll");
+        std::ofstream(home / "plugins" / "Broken.dll") << "no program";
+        std::ofstream(home / "plugins" / "Welcome" / "config.cfg") << "Greeting = Hey {player}, listen!\n";
+        const std::string folder = (home / "plugins").string();
+        Running s(ServerSetup{.port = 0}, folder.c_str());
+        Check(s.Said("plugin Welcome 1.0") && s.Said("plugin Broken: Windows can't load it"), "a plugin is loaded, a broken one is reported");
+        Playing a(s.server->Port(), "Navi");
+        Check(Until([&] { return a.Shown("Hey Navi, listen!"); }), "it uses its own settings");
+        { Playing b(s.server->Port(), "Tatl"); Check(Until([&] { return a.Shown("Tatl has joined"); }) && !b.Shown("Tatl has joined"), "it tells the others who came"); }
+        Check(Until([&] { return a.Shown("Tatl has left"); }), "and who left");
+        Config c(home / "plugins" / "Welcome" / "config.cfg");
+        Check(c.Text("ToOthers", "?") == "{player} has joined", "its missing settings were added to its file");
+    }
+    {
+        Strict strict;
+        ServerSetup setup; setup.port = 0;
+        Running s(setup, nullptr, &strict);
+        strict.server = s.server.get();
+        const uint16_t p = s.server->Port();
+        Playing bad(p, "Ganon"), a(p, "Navi"), b(p, "Tatl");
+        Check(Until([&] { return bad.client.Now() == State::Refused; }) && bad.Shown("Not you"), "a plugin can keep players out");
+        Until([&] { return See(b.client, "Navi").number && a.client.Now() == State::Online; });
+        a.client.At(At("MainField", 200)); net::Sleep(200);
+        Check(!See(b.client, "Navi").placed, "and hide a move");
+        a.client.At(At("MainField", 50));
+        Check(Until([&] { return See(b.client, "Navi").place.x == 50; }), "while others pass");
+        a.client.SendAddon("rando", "hi", 2);
+        Check(Until([&] { std::lock_guard g(a.lock); return a.addon == "rando:hi!"; }), "messages of addons go both ways");
+    }
+}
+
+static void Joining() {
     {
         Running s;
         Playing a(s.server->Port(), "Zelda"), b(s.server->Port(), "Sidon");
         Check(Until([&] { return a.client.Pongs() >= 3 && b.client.Pongs() >= 3; }), "two players join and get answers");
         Check(s.players == 2 && a.client.Number() != b.client.Number(), "they have different numbers");
-        Check(s.Said("Zelda joined") && s.Said("with Test 1"), "the server says who came, and with what");
+        Check(s.Said("Zelda joined") && s.Said("Zelda knocks from 127.0.0.1 with Test 1"), "the server says who came, and with what");
     }
     {
         Running s;
         const uint16_t p = s.server->Port();
-        Check(Raw(p, Hello(kProtocol), true, 300).find("Hello Raw") != std::string::npos, "a hello that comes byte by byte");
+        Check(Raw(p, Hello(kProtocol), true, 300).find("as Raw") != std::string::npos, "a hello that comes byte by byte");
         const std::string old = Raw(p, Hello(kProtocol - 1)), newer = Raw(p, Hello(kProtocol + 1));
         Check(old.find("Your mod is older") != std::string::npos && Gone(old), "an older mod is told so and sent away");
         Check(newer.find("This server is older") != std::string::npos && Gone(newer), "a newer mod is told so and sent away");
@@ -124,14 +345,15 @@ int main() {
     }
     {
         Running s(0, 200, 400);
-        Check(Gone(Raw(s.server->Port(), "")) && s.Said("said no hello"), "who says nothing is sent away");
+        Check(Gone(Raw(s.server->Port(), "")) && s.Said("took too long to get in"), "who says nothing is sent away");
         Check(Gone(Raw(s.server->Port(), Hello(kProtocol))) && s.Said("has gone silent"), "who falls silent is sent away");
     }
     {
         Running s(0, 10000, 30000, 1);
         Playing a(s.server->Port(), "One");
         Until([&] { return s.players == 1; });
-        Check(Gone(Raw(s.server->Port(), Hello(kProtocol))) && a.client.Now() == State::Online, "a full server takes no more");
+        const std::string full = Raw(s.server->Port(), Hello(kProtocol));
+        Check(full.find("The server is full") != std::string::npos && Gone(full) && a.client.Now() == State::Online, "a full server takes no more");
     }
     {
         auto s = std::make_unique<Running>();
@@ -145,6 +367,20 @@ int main() {
         s = std::make_unique<Running>(p);
         Check(Until([&] { return a.client.Pongs() > before; }), "and comes back when the server does");
     }
-    printf(g_Fails ? "%d FAILED\n" : "ALL OK\n", g_Fails);
+}
+
+int main(int argc, char** argv) {                          // net_test <part> <folder with the plugins>
+    if (argc < 3) return 2;
+    net::Start();
+    const std::string part = argv[1];
+    const std::filesystem::path home = std::filesystem::temp_directory_path() / ("mp_test_" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(home);
+    if (part == "messages") { Messages(); Hashes(); }
+    else if (part == "joining") Joining();
+    else if (part == "world") World();
+    else if (part == "saves") Saves(home);
+    else if (part == "addons") Addons(home, argv[2]);
+    else return 2;
+    std::filesystem::remove_all(home);
     return g_Fails != 0;
 }

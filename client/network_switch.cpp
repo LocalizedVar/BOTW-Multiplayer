@@ -13,6 +13,7 @@ struct sockaddr {                                          // an IPv4 address, a
 };
 
 namespace nn {
+namespace os { void GenerateRandomBytes(void* to, unsigned long size); }
 namespace nifm {
 uint32_t Initialize();
 void SubmitNetworkRequestAndWait();
@@ -99,6 +100,7 @@ int Receive(int s, void* to, size_t most, unsigned waitMs) {
 void Close(int s) { nn::socket::Close(s); }
 int LastError() { return nn::socket::GetLastErrno(); }
 uint64_t Milliseconds() { return base::Ticks() * 1000 / base::kTicksPerSecond; }
+void Random(void* to, size_t size) { nn::os::GenerateRandomBytes(to, size); }
 void Sleep(unsigned ms) { base::Sleep(ms); }
 
 }  // namespace mp::network

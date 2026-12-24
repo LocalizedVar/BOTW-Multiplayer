@@ -1,0 +1,171 @@
+// BOTW Multiplayer, the mod: joins a server before the title screen, then shows the other players in the world.
+// Everyone keeps their own progress. How it is told apart whose save is used: session_saves.hpp.
+#include "base/files.hpp"
+#include "base/hook.hpp"
+#include "base/log.hpp"
+#include "base/pad.hpp"
+#include "base/screen.hpp"
+#include "base/system.hpp"
+#include "base/thread.hpp"
+#include "botw/world.hpp"
+#include "client/client.hpp"
+#include "dev/remote.hpp"
+#include "join_menu.hpp"
+#include "players.hpp"
+#include "session_saves.hpp"
+#include "ui/game_font.hpp"
+#include "version.hpp"
+
+namespace {
+
+constexpr const char* kFolder = "sd:/BOTW Multiplayer";
+constexpr const char* kFile = "sd:/BOTW Multiplayer/connect.txt";
+
+mp::Client g_Client;
+JoinMenu g_Menu;
+ui::Canvas g_Canvas;
+std::atomic<bool> g_Go{false}, g_Running{false};           // the client's thread
+bool g_AtOnce = false, g_Closed = false;                   // the menu's
+ui::Str<64> g_Password;                                    // from connect.txt
+
+// ---- connect.txt -----------------------------------------------------------
+
+void ReadChoice() {
+    static char text[1024];
+    size_t size = 0;
+    auto& c = g_Menu.choice;
+    c.address.Add("127.0.0.1"); c.port.Num(mp::kDefaultPort); c.player.Add("Link");
+    if (!base::ReadWhole(kFile, text, sizeof(text), size)) return;
+    for (size_t i = 0; i < size;) {
+        ui::Str<64> key, value;
+        for (; i < size && text[i] != '=' && text[i] != '\n'; ++i) if (text[i] > ' ') key.Ch(text[i]);
+        if (i < size && text[i] == '=') for (++i; i < size && text[i] != '\n'; ++i) if (text[i] != '\r') value.Ch(text[i]);
+        ++i;
+        if (ui::Eq(key.s, "server")) c.address = value;
+        else if (ui::Eq(key.s, "port")) c.port = value;
+        else if (ui::Eq(key.s, "player")) c.player = value;
+        else if (ui::Eq(key.s, "password")) g_Password = value;            // only if the player has put it there
+        else if (ui::Eq(key.s, "join")) g_AtOnce = ui::Eq(value.s, "always");
+    }
+}
+
+void WriteChoice() {
+    const auto& c = g_Menu.choice;
+    ui::Str<512> t;
+    t.Add("server=").Add(c.address.s).Add("\nport=").Add(c.port.s).Add("\nplayer=").Add(c.player.s);
+    t.Add("\njoin=").Add(g_AtOnce ? "always" : "ask");
+    if (g_Password.n) t.Add("\npassword=").Add(g_Password.s);
+    t.Ch('\n');
+    base::MakeFolder(kFolder);
+    base::WriteWhole(kFile, t.s, t.n);
+}
+
+// ---- messages --------------------------------------------------------------
+
+std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;
+struct { ui::Str<256> text; uint64_t until; } g_Lines[4];  // the newest is the last
+
+void Show(const char* text) {
+    mp::Lock l(g_Busy);
+    for (int i = 0; i < 3; ++i) g_Lines[i] = g_Lines[i + 1];
+    g_Lines[3].text.Clear().Add(text);
+    g_Lines[3].until = base::Ticks() + 6 * base::kTicksPerSecond;
+}
+
+void DrawLines(ui::Canvas& c) {
+    mp::Lock l(g_Busy);
+    const uint64_t now = base::Ticks();
+    float y = 110;                                         // below the hearts
+    for (const auto& line : g_Lines) {
+        if (line.until <= now) continue;
+        const float left = static_cast<float>(line.until - now) / static_cast<float>(base::kTicksPerSecond), a = left < 1 ? left : 1;
+        const float w = c.Width(c.fonts->body, line.text.s, 24);
+        c.RectH(30, y, (w < 900 ? w : 900) + 40, 34, {0, 0, 0, 0.65f * a}, {0, 0, 0, 0.35f * a});
+        c.TextFit(c.fonts->body, 46, y + 3, 24, 900, line.text.s, ui::Alpha(ui::Pal::kText, a));
+        y += 38;
+    }
+}
+
+// ---- joining ---------------------------------------------------------------
+
+void ClientThread(void*) {
+    for (;; base::Sleep(20)) {
+        if (!g_Go) continue;
+        g_Client.Run();
+        g_Go = false;
+        g_Running = false;
+    }
+}
+
+template <size_t N> void Copy(char (&to)[N], const char* from) { size_t i = 0; for (; from[i] && i + 1 < N; ++i) to[i] = from[i]; to[i] = 0; }
+
+void Join() {
+    static bool s_Thread = false;
+    if (!s_Thread) s_Thread = base::StartThread(ClientThread, nullptr, "Multiplayer");
+    auto& c = g_Menu.choice;
+    unsigned port = 0;
+    for (const char* p = c.port.s; *p; ++p) port = port * 10 + static_cast<unsigned>(*p - '0');
+    Copy(g_Client.setup.address, c.address.s);
+    Copy(g_Client.setup.player, c.player.s);
+    g_Client.setup.port = static_cast<uint16_t>(port);
+    g_Client.Prepare();
+    g_Client.GivePassword(g_Password.s);
+    WriteChoice();
+    base::Log("joining %s, port %u, as %s", c.address.s, port, c.player.s);
+    g_Running = true;
+    g_Go = true;
+}
+
+// The game goes on once it is clear whose saves it uses.
+void Menu() {
+    static bool s_Open = false;
+    if (!s_Open) { s_Open = true; ReadChoice(); g_Menu.Open(g_AtOnce); }
+    base::pad::HideAll(16);
+    const mp::State state = g_Client.Now();
+    const bool in = g_Running && state == mp::State::Online, theirs = g_Client.SavesOnServer();
+    char why[mp::kMaxText + 1];
+    g_Client.Why(why);
+    switch (g_Menu.Tick(ui::ReadPad(), state, g_Running, in, g_Client.Known(), why)) {
+        case JoinMenu::Wish::Join: Join(); break;
+        case JoinMenu::Wish::Cancel: g_Client.Stop(); break;
+        case JoinMenu::Wish::Password: g_Client.GivePassword(g_Menu.Typed()); break;
+        case JoinMenu::Wish::Alone: g_Client.Stop(); saves::Decide(saves::kOwn); g_Closed = true; return;
+        case JoinMenu::Wish::None: break;
+    }
+    if (in && (!theirs || saves::Filled())) {
+        saves::Decide(theirs ? saves::kServer : saves::kOwn);
+        g_Closed = true;
+        return;
+    }
+    g_Menu.Draw(g_Canvas);
+}
+
+void OnFrame(base::screen::Size) {
+    static unsigned s_Waited = 0;
+    if (!ui::LoadFont()) {                                 // without letters there is no menu: play alone rather than not at all
+        if (++s_Waited > 900 && !g_Closed) { g_Closed = true; saves::Decide(saves::kOwn); }
+        return;
+    }
+    g_Canvas.Begin(ui::GameFont());
+    if (!g_Closed) Menu();
+    if (g_Closed) { players::DrawNames(g_Canvas); DrawLines(g_Canvas); }
+    base::screen::Draw(g_Canvas.Data(), g_Canvas.Count());
+}
+
+}  // namespace
+
+void ModMain() {
+    Copy(g_Client.setup.project, "Multiplayer " MOD_VERSION);
+    g_Client.setup.say = [](const char* line) { base::Log("%s", line); };
+    g_Client.setup.show = Show;
+    g_Client.setup.saves = saves::Store();
+    base::StartFiles();
+    saves::Start();
+    base::pad::Start();
+    base::screen::Start();
+    base::screen::OnFrame(OnFrame);
+    botw::StartWorld();
+    players::Start(g_Client);
+    dev::StartRemote();
+    base::Log("%s started, %u hooks set, %u failed", MOD_VERSION, base::HookCount(), base::HooksFailed());
+}
