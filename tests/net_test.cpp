@@ -51,7 +51,8 @@ struct Running {                                           // a server on its ow
 struct Playing {                                           // a client on its own thread
     static inline thread_local Playing* s_Me = nullptr;
     Client client;
-    std::mutex lock; std::string shown, addon;
+    std::mutex lock; std::string shown, addon, chests;
+    bool Got(const char* what) { std::lock_guard g(lock); return chests.find(what) != std::string::npos; }
     std::thread thread;
     bool Shown(const char* what) { std::lock_guard g(lock); return shown.find(what) != std::string::npos; }
     Playing(uint16_t port, const char* name, const char* password = "", SaveStore* saves = nullptr) {
@@ -59,6 +60,7 @@ struct Playing {                                           // a client on its ow
         client.GivePassword(password);
         client.setup.show = [](const char* t) { std::lock_guard g(s_Me->lock); s_Me->shown += std::string(t) + "\n"; };
         client.setup.addon = [](const char* c, const uint8_t* d, size_t n) { std::lock_guard g(s_Me->lock); s_Me->addon += c + std::string(":") + std::string(reinterpret_cast<const char*>(d), n); };
+        client.setup.opened = [](const char* c, const char* i, const char* who) { std::lock_guard g(s_Me->lock); s_Me->chests += std::string(c) + "=" + i + "/" + who + ";"; };
         client.setup.port = port;
         strcpy_s(client.setup.project, "Test 1");
         strcpy_s(client.setup.player, name);
@@ -156,6 +158,107 @@ static void World() {
     Check(Raw(p, Hello(kProtocol, "a/../b")).find("A name has") != std::string::npos, "a name that is no name is refused");
     Playing again(p, "zelda");
     Check(Until([&] { return a.client.Now() == State::Refused && again.client.Now() == State::Online; }), "the same player from the same PC takes the old place");
+}
+
+static Look Wearing(const char* head) {
+    Look l{};
+    strcpy_s(l.clothes[0], head); strcpy_s(l.clothes[1], "Armor_Default_Upper"); strcpy_s(l.clothes[3], "Armor_Default_Extra_00"); strcpy_s(l.clothes[5], "Item_Conductor");
+    for (uint8_t& d : l.dye) d = 255;
+    l.dye[0] = 3;
+    strcpy_s(l.weapon[0], "Weapon_Sword_070"); strcpy_s(l.weapon[2], "Weapon_Bow_001");
+    return l;
+}
+static void Links() {
+    Running s;
+    const uint16_t p = s.server->Port();
+    Playing a(p, "Zelda");
+    uint8_t pose[405];
+    for (size_t i = 0; i < sizeof(pose); ++i) pose[i] = static_cast<uint8_t>(i * 7);
+    const auto same = [&](const Other& o) { return o.poseSize == sizeof(pose) && !memcmp(o.pose, pose, sizeof(pose)); };
+    const Look look = Wearing("Armor_046_Head");
+    a.client.Wears(look);
+    a.client.At(At("MainField", 10), pose, sizeof(pose));
+    Until([&] { return a.client.Now() == State::Online; });
+    net::Sleep(200);
+    Playing b(p, "Sidon");
+    Check(Until([&] { const Other o = See(b.client, "Zelda"); return o.placed && o.dressed && same(o) && !memcmp(&o.look, &look, sizeof(look)); }), "who comes later sees what the others wear and how they stand");
+    Look odd = Wearing("Armor_022_Head");
+    strcpy_s(odd.weapon[0], "Obj_TreeApple_A_M_01_Trunk"); strcpy_s(odd.weapon[1], "Weapon_Bow_001");
+    b.client.At(At("MainField", 20), pose, sizeof(pose));
+    b.client.Wears(odd);
+    Check(Until([&] { const Other o = See(a.client, "Sidon"); return o.dressed && !strcmp(o.look.clothes[0], "Armor_022_Head"); }), "clothes put on later are told, too");
+    const Other o = See(a.client, "Sidon");
+    Check(!o.look.weapon[0][0] && !o.look.weapon[1][0] && !strcmp(o.look.weapon[2], "Weapon_Bow_001") && b.client.Now() == State::Online, "a branch in the hand is left out, and so is a bow in place of a shield");
+    ++pose[7];
+    b.client.At(At("MainField", 21), pose, sizeof(pose));
+    Check(Until([&] { return same(See(a.client, "Sidon")); }), "a pose arrives as it was");
+    b.client.At(At("MainField", 900), pose, sizeof(pose));
+    Check(Until([&] { return See(a.client, "Sidon").place.x == 900; }) && See(a.client, "Sidon").poseSize == 0, "not from far away");
+    b.client.At(At("Dungeon012", 10), pose, sizeof(pose));
+    Check(Until([&] { return !strcmp(See(a.client, "Sidon").place.map, "Dungeon012"); }) && See(a.client, "Sidon").poseSize == 0, "nor from another map");
+    const auto raw = [&](Writer& w) { return Gone(Raw(p, Hello(kProtocol) + std::string(reinterpret_cast<const char*>(w.Frame()), w.Size()))); };
+    Writer big(Kind::Here), actor(Kind::Look), wide(Kind::Look);
+    big.Where(At("MainField", 1)).Bytes(std::string(kMaxPose + 1, 'x').data(), kMaxPose + 1);
+    actor.Wears(Wearing("Enemy_Ganon_Head"));
+    Look l{};
+    for (int i = 0; i < 6; ++i) wide.Text(i ? "" : ("Armor_" + std::string(100, '1') + "_Head").c_str()).U8(255);
+    for (const auto& w : l.weapon) wide.Text(w);
+    Check(raw(big) && raw(actor) && raw(wide), "a pose that is too big, an actor that is no armour, a name that is too long: sent away");
+}
+
+// ---- chests ----------------------------------------------------------------
+
+static void Chests(const std::filesystem::path& home) {
+    Check(GoodChest("MainField_TBox_Field_Stone_3063385243") && GoodChest("CDungeon_TBox_Dungeon_Stone_1"), "names of chests");
+    bool none = true;
+    for (const char* n : {"", "_TBox_Field_1", "MainField_TBox_Field_Stone", "MainField_TBox_Field_1a", "IsGet_Obj_1", "MainField_TBox_Field 1", "MainField_TBox_\n1"}) none = none && !GoodChest(n);
+    Check(none, "other flags of the game are none");
+    ServerSetup setup;
+    setup.port = 0; setup.chests = home / "chests.txt";
+    const char *ore = "MainField_TBox_Field_Stone_11", *key = "CDungeon_TBox_Dungeon_Stone_12", *maracas = "MainField_TBox_Field_Wood_13", *last = "MainField_TBox_Field_Stone_14", *empty = "MainField_TBox_Field_Stone_15";
+    {
+        Running s(setup);
+        const uint16_t p = s.server->Port();
+        Playing a(p, "Zelda"), b(p, "Sidon");
+        Until([&] { return s.players == 2; });
+        a.client.Opened(ore, "Item_Ore_E"); a.client.Opened(key, "KeySmall"); a.client.Opened(maracas, "Obj_Maracas"); a.client.Opened("IsPlayed_Demo_1", "x");
+        Check(Until([&] { return b.Got((std::string(ore) + "=/Zelda;").c_str()); }), "a chest is opened for the others, without what was in it");
+        b.client.Opened(ore, "Item_Ore_E"); b.client.Opened(last, "PutRupee_Red");
+        Check(Until([&] { return a.Got("Stone_14=/Sidon"); }) && !a.Got("Stone_11"), "who opens one that is open changes nothing");
+        Check(!b.Got("Stone_12") && !b.Got("Wood_13"), "keys of shrines and what a quest needs stay for everyone");
+        Playing c(p, "Impa");
+        Check(Until([&] { return c.Got("Stone_14="); }) && c.Got("Stone_11=/Zelda"), "who comes later hears of all");
+    }
+    std::ofstream(home / "chests.txt", std::ios::app) << "nonsense\n" << empty << " - Impa";
+    setup.sharedProgression = true;
+    {
+        Running s(setup);
+        const uint16_t p = s.server->Port();
+        Check(s.Said("1 lines make no sense"), "a broken line in chests.txt is reported");
+        Playing a(p, "Zelda"), b(p, "Sidon");
+        Check(Until([&] { return b.Got("Wood_13=Obj_Maracas/Zelda;"); }) && b.Got("Stone_11=Item_Ore_E/Zelda;") && b.Got("Stone_15=/Impa;") && !b.Got("Stone_12"), "with SharedProgression they get what was in it, also after a new start");
+        Check(Until([&] { return a.Got("Stone_14=PutRupee_Red/Sidon"); }) && !a.Got("Stone_11"), "nobody is told of their own");
+        a.client.Opened("MainField_TBox_Field_Stone_16", "Item_Ore_F");
+        Until([&] { return b.Got("Stone_16="); });
+        std::ifstream in(setup.chests);
+        const std::string all(std::istreambuf_iterator<char>(in), {});
+        Check(all.find("Stone_15 - Impa\nMainField_TBox_Field_Stone_16 Item_Ore_F Zelda\n") != std::string::npos, "new ones get a line of their own, even if the last line was cut off");
+    }
+    {
+        auto s = std::make_unique<Running>();
+        const uint16_t p = s->server->Port();
+        Playing a(p, "Zelda");
+        Until([&] { return a.client.Pongs() >= 1; });
+        s.reset();
+        Until([&] { return a.client.Now() != State::Online; });
+        a.client.Opened(ore, "Item_Ore_E");
+        s = std::make_unique<Running>(p);
+        Playing b(p, "Sidon");
+        Check(Until([&] { return b.Got("Stone_11"); }), "one that was opened while the server was away is told later");
+        Writer bad(Kind::Opened);
+        bad.Text("IsGet_PlayerStole2_1").Text("x");
+        Check(Gone(Raw(p, Hello(kProtocol) + std::string(reinterpret_cast<const char*>(bad.Frame()), bad.Size()))), "who names something that is no chest is sent away");
+    }
 }
 
 // ---- logins and saves ------------------------------------------------------
@@ -272,6 +375,7 @@ struct Strict final : Events {
     Server* server = nullptr;
     bool Joining(const std::string& player, const std::string&, std::string& why) override { why = "Not you"; return player != "Ganon"; }
     bool Moved(uint32_t, const Place& p) override { return p.x < 100; }
+    bool Opened(uint32_t, const char* chest, const char*) override { return !strstr(chest, "_13"); }
     void Message(uint32_t n, const char* channel, const uint8_t* d, size_t size) override { server->Send(n, channel, (std::string(reinterpret_cast<const char*>(d), size) + "!").c_str(), size + 1); }
 };
 static void Addons(const std::filesystem::path& home, const char* plugins) {
@@ -316,6 +420,8 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Check(Until([&] { return See(b.client, "Navi").place.x == 50; }), "while others pass");
         a.client.SendAddon("rando", "hi", 2);
         Check(Until([&] { std::lock_guard g(a.lock); return a.addon == "rando:hi!"; }), "messages of addons go both ways");
+        a.client.Opened("MainField_TBox_Field_Stone_13", "Item_Ore_E"); a.client.Opened("MainField_TBox_Field_Stone_14", "Item_Ore_E");
+        Check(Until([&] { return b.Got("Stone_14="); }) && !b.Got("Stone_13="), "a plugin can keep a chest from being shared");
     }
 }
 
@@ -383,6 +489,8 @@ int main(int argc, char** argv) {                          // net_test <part> <f
     if (part == "messages") { Messages(); Hashes(); }
     else if (part == "joining") Joining();
     else if (part == "world") World();
+    else if (part == "links") Links();
+    else if (part == "chests") Chests(home);
     else if (part == "saves") Saves(home);
     else if (part == "addons") Addons(home, argv[2]);
     else return 2;

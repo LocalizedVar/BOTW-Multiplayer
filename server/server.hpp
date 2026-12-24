@@ -3,6 +3,7 @@
 //
 // Whatever arrives is untrusted: anyone who can reach the port can send anything.
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -20,6 +21,8 @@ struct ServerSetup {
     size_t mostPlayers = 16;
     bool allowClientSaves = true;                          // false: a password, and the server keeps the saves
     std::filesystem::path players = "players";             // where; only used without allowClientSaves
+    bool sharedProgression = false;                        // true: who has a chest opened for them also gets what was in it
+    std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
     unsigned helloMs = 10000, silenceMs = 30000;           // time to get in, and to say anything afterwards
     std::function<void(const std::string&)> say = [](const std::string&) {};
 };
@@ -32,6 +35,7 @@ public:
     virtual void Left(uint32_t) {}
     virtual bool Moved(uint32_t, const Place&) { return true; }
     virtual void Message(uint32_t, const char* /*channel*/, const uint8_t*, size_t) {}
+    virtual bool Opened(uint32_t, const char* /*chest*/, const char* /*item*/) { return true; }       // false: it isn't shared
     virtual bool Saving(uint32_t, const std::string& /*file*/, const std::string& /*content*/) { return true; }
 };
 
@@ -61,6 +65,10 @@ private:
     bool Take(Peer& p, Kind kind, Reader fields);
     bool TakeHello(Peer& p, Kind kind, Reader& fields);
     bool TakeLogin(Peer& p, Kind kind, Reader& fields);
+    bool TakeChest(Peer& p, Reader& fields);
+    void ReadChests();
+    bool Shares(const std::string& item) const;
+    void SendChest(Peer& p, const std::string& chest);
     bool TakeSave(Peer& p, Kind kind, Reader& fields);
     bool LetIn(Peer& p);
     void Send(Peer& p, Writer& message);
@@ -79,6 +87,8 @@ private:
     uint32_t m_NextNumber = 1;
     std::vector<std::unique_ptr<Peer>> m_Peers;
     struct Wrong { int times = 0; uint64_t last = 0; };
+    struct Chest { std::string item, who; };
+    std::map<std::string, Chest> m_Chests;                 // opened ones, and by whom first
     std::map<std::string, Wrong> m_Wrong;                  // passwords, by address
 };
 

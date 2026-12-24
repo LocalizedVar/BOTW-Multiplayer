@@ -13,11 +13,12 @@
  *   }
  *
  * Everything runs on the server's one thread, one call after the other: be quick, and don't call `server` from a thread of your own.
+ * If `server->api` is lower than MP_PLUGIN_API, the server is older than this file: don't set what it doesn't know.
  * Plain C on purpose, so that a plugin may be made with any compiler or language. Texts are UTF-8 and valid until the call returns.
  */
 #include <stdint.h>
 
-#define MP_PLUGIN_API 1
+#define MP_PLUGIN_API 2                                     /* 2: `opened` */
 #ifdef __cplusplus
 #define MP_PLUGIN extern "C" __declspec(dllexport)
 #else
@@ -51,6 +52,7 @@ typedef struct MpPlugin {                                   /* what a plugin wan
     int (*moved)(uint32_t player, const MpPlace* place);    /* 0: others don't get to see it */
     void (*message)(uint32_t player, const char* channel, const void* data, uint32_t size);
     int (*saving)(uint32_t player, const char* file, const void* data, uint32_t size);     /* a save file, only without AllowClientSaves. 0: don't keep any of this save */
+    int (*opened)(uint32_t player, const char* chest, const char* item);   /* since 2. A chest nobody had opened before. 0: it isn't opened for the others */
 } MpPlugin;
 
 typedef int (*MpPluginLoadFunction)(const MpServer* server, MpPlugin* plugin);

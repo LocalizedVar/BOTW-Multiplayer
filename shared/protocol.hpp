@@ -9,12 +9,14 @@
 
 namespace mp {
 
-inline constexpr uint16_t kProtocol = 2;                   // raise it when a message changes
+inline constexpr uint16_t kProtocol = 3;                   // raise it when a message changes
 inline constexpr uint16_t kDefaultPort = 26190;
 inline constexpr uint32_t kMagic = 0x57544F42;             // "BOTW"
 inline constexpr size_t kMaxFrame = 16 * 1024;                  // kind and fields
 inline constexpr size_t kMaxText = 255;
 inline constexpr size_t kMaxName = 16;                     // of a player: letters, digits, _ and -
+inline constexpr size_t kMaxPose = 512;                    // bytes
+inline constexpr size_t kMaxThing = 40, kMaxChest = 64;    // with the 0 at the end
 inline constexpr size_t kChunk = 8 * 1024;                 // of a file, in one message
 inline constexpr size_t kMaxSaveFile = 4 << 20, kMaxSaveFiles = 64;
 
@@ -30,10 +32,16 @@ enum class Kind : uint8_t {
     Register = 8,    // c: 32 bytes, the stored key
 
     // The world. Only what others need to draw a player.
-    Here = 10,       // c: a Place
+    Here = 10,       // c: a Place, and the rest is how the player stands: up to kMaxPose bytes the server knows nothing about
     Joined = 11,     // s: u32 number, text player
     Left = 12,       // s: u32 number
-    There = 13,      // s: u32 number, a Place
+    There = 13,      // s: u32 number, a Place, the same bytes. None for players who are too far away to see them
+    Look = 14,       // c: a Look, whenever it changes
+    Looks = 15,      // s: u32 number, a Look
+
+    // Shared.
+    Opened = 16,     // c: text chest, text item: the player has opened it, and this was in it
+                     // s: text chest, text item, text who: open it here, too. The item is for this player; "" is none
 
     // Saves the server keeps. After Welcome it sends all it has; the client sends what the game has written.
     SaveFile = 20,   // both: text name, u32 size
@@ -53,6 +61,44 @@ struct Place {
 };
 enum Motion : uint8_t { kStand, kWalk, kRun, kInTheAir, kMotions };
 
+struct Look {                                              // names of the game; "" is nothing
+    char clothes[6][kMaxThing];                            // head, body, legs, three small ones
+    uint8_t dye[6];
+    char weapon[3][kMaxThing];                             // weapon, shield, bow
+};
+
+namespace names {
+inline bool Begins(const char* s, const char* with) { for (; *with; ++s, ++with) if (*s != *with) return false; return true; }
+inline bool Has(const char* s, const char* part) { for (; *s; ++s) if (Begins(s, part)) return true; return false; }
+inline bool Plain(const char* s, size_t room) {            // letters, digits and _, and short enough
+    size_t n = 0;
+    for (; s[n]; ++n) if (n + 1 >= room || !((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= '0' && s[n] <= '9') || s[n] == '_')) return false;
+    return true;
+}
+}  // namespace names
+
+// What the game may be told to put on a player: nothing else can be worn there.
+inline bool GoodClothes(int place, const char* s) {
+    if (!s[0]) return true;
+    if (!names::Plain(s, kMaxThing)) return false;
+    if (place == 5) return names::Begins(s, "Item_Conductor");
+    return names::Begins(s, "Armor_") && names::Has(s, place == 0 ? "_Head" : place == 1 ? "_Upper" : place == 2 ? "_Lower" : "_Extra_");
+}
+inline bool GoodWeapon(int place, const char* s) {
+    if (!s[0]) return true;
+    if (!names::Plain(s, kMaxThing)) return false;
+    if (place) return names::Begins(s, place == 1 ? "Weapon_Shield_" : "Weapon_Bow_");
+    return names::Begins(s, "Weapon_Sword_") || names::Begins(s, "Weapon_Lsword_") || names::Begins(s, "Weapon_Spear_");
+}
+// "MainField_TBox_Field_Stone_3063385243": the flag the game keeps for it.
+inline bool GoodChest(const char* s) {
+    if (!names::Plain(s, kMaxChest) || !names::Has(s, "_TBox_") || s[0] == '_') return false;
+    size_t n = 0, digits = 0;
+    for (; s[n]; ++n) digits = s[n] >= '0' && s[n] <= '9' ? digits + 1 : 0;
+    return digits > 0 && digits < n && s[n - digits - 1] == '_';
+}
+inline bool GoodItem(const char* s) { return names::Plain(s, kMaxThing); }
+
 class Writer {
 public:
     explicit Writer(Kind kind) { U8(static_cast<uint8_t>(kind)); }
@@ -69,6 +115,11 @@ public:
     Writer& F32(float v) { return U32(std::bit_cast<uint32_t>(v)); }
     Writer& Bytes(const void* data, size_t n) { for (size_t i = 0; i < n; ++i) U8(static_cast<const uint8_t*>(data)[i]); return *this; }
     Writer& Where(const Place& p) { return Text(p.map).F32(p.x).F32(p.y).F32(p.z).F32(p.turn).U8(p.motion); }
+    Writer& Wears(const Look& l) {
+        for (int i = 0; i < 6; ++i) Text(l.clothes[i]).U8(l.dye[i]);
+        for (const auto& w : l.weapon) Text(w);
+        return *this;
+    }
     bool Ok() const { return m_Ok; }
     const uint8_t* Frame() { m_Data[0] = static_cast<uint8_t>(m_Size); m_Data[1] = static_cast<uint8_t>(m_Size >> 8); return m_Data; }
     size_t Size() const { return m_Size + 2; }
@@ -106,6 +157,22 @@ public:
         p.x = F32(); p.y = F32(); p.z = F32(); p.turn = F32(); p.motion = U8();
         const auto fine = [](float v, float most) { return v > -most && v < most; };       // false for "not a number", too
         return m_Ok && p.motion < kMotions && fine(p.x, 20000) && fine(p.y, 20000) && fine(p.z, 20000) && fine(p.turn, 10);
+    }
+    // False if a name doesn't fit.
+    template <size_t N> bool Name(char (&out)[N]) {
+        char text[kMaxText + 1];
+        Text(text);
+        size_t i = 0;
+        for (; text[i] && i + 1 < N; ++i) out[i] = text[i];
+        const bool whole = !text[i];
+        for (; i < N; ++i) out[i] = 0;
+        return m_Ok && whole;
+    }
+    bool Wears(Look& l) {                                  // false if there is anything in it that can't be worn
+        bool good = true;
+        for (int i = 0; i < 6; ++i) { good = Name(l.clothes[i]) && GoodClothes(i, l.clothes[i]) && good; l.dye[i] = U8(); }
+        for (int i = 0; i < 3; ++i) good = Name(l.weapon[i]) && GoodWeapon(i, l.weapon[i]) && good;
+        return good && m_Ok;
     }
     bool Ok() const { return m_Ok; }
     bool Done() const { return m_Ok && m_At == m_Size; }   // all fields there, and nothing left over

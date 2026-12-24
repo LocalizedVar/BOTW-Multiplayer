@@ -14,7 +14,16 @@ enum class State : uint32_t { Offline, Connecting, NeedsPassword, Online, Refuse
 
 inline constexpr unsigned kMostOthers = 63;
 
-struct Other { uint32_t number; char player[kMaxName + 1]; bool placed; Place place; uint32_t news; };       // `news` counts the places received
+struct Other {
+    uint32_t number;
+    char player[kMaxName + 1];
+    bool placed, dressed;                                  // whether `place` and `look` are known
+    Place place;
+    uint32_t news;                                         // counts the places received
+    uint8_t pose[kMaxPose];                                // came with the place
+    uint16_t poseSize;                                     // 0: none, they are far away
+    Look look;
+};
 
 // The game's side of saves the server keeps. All of it is called on the client's thread.
 class SaveStore {
@@ -50,9 +59,10 @@ public:
         char project[32] = "";                             // which mod, with its version
         char player[kMaxName + 1] = "Link";
         SaveStore* saves = nullptr;                        // null: servers that keep the saves can't be joined
-        void (*say)(const char* line) = nullptr;           // for a log. This and the next two are called on the client's thread
+        void (*say)(const char* line) = nullptr;           // for a log. This and the next three are called on the client's thread
         void (*show)(const char* text) = nullptr;          // for the player
         void (*addon)(const char* channel, const uint8_t* data, size_t size) = nullptr;
+        void (*opened)(const char* chest, const char* item, const char* who) = nullptr;     // by another player; see Kind::Opened. May come again
         unsigned pingMs = 5000, silenceMs = 15000;         // no word from the server for that long: gone
         unsigned firstRetryMs = 1000, lastRetryMs = 15000;
         unsigned placeMs = 66;                             // how often the others are told where we are
@@ -73,6 +83,9 @@ public:
     void Why(char (&out)[kMaxText + 1]);                   // what the server said last about not letting us in; may be ""
     bool SavesOnServer() const { return m_Mode == kTheirs; }     // means something once Online
     void At(const Place& place);                           // where the player is
+    void At(const Place& place, const void* pose, size_t size);
+    void Wears(const Look& look);                          // only when it has changed. Names nobody else could show are left out
+    void Opened(const char* chest, const char* item);      // is told as soon as there is a server, up to 64 of them
     unsigned Others(Other* out, unsigned most);
     bool SendAddon(const char* channel, const void* data, size_t size);    // false: offline, or too much at once
 
@@ -85,6 +98,7 @@ private:
     void Talk(int connection);
     bool Send(Writer& message);
     bool Work(uint64_t now);                               // what has to be said by itself
+    bool SendChests();
     bool SendSaves();
     bool Take(Kind kind, Reader fields);                   // false: hang up
     bool Answer(Reader& fields);
@@ -108,7 +122,12 @@ private:
     std::atomic_flag m_Busy = ATOMIC_FLAG_INIT;            // for all below
     char m_Password[64] = {}, m_Why[kMaxText + 1] = {};
     Place m_Place{};
-    bool m_Placed = false;
+    uint8_t m_Pose[kMaxPose];
+    size_t m_PoseSize = 0;
+    Look m_Look{};
+    bool m_Placed = false, m_Dressed = false, m_LookNew = false;
+    struct Chest { char chest[kMaxChest], item[kMaxThing]; } m_Chests[64];
+    unsigned m_ChestCount = 0;
     Other m_Others[kMostOthers] = {};
     uint8_t m_AddonData[32 * 1024];                        // finished frames
     size_t m_AddonSize = 0;

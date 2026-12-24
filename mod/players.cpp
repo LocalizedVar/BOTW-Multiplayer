@@ -1,7 +1,7 @@
 #include "players.hpp"
 #include "base/log.hpp"
 #include "base/system.hpp"
-#include "botw/puppet.hpp"
+#include "botw/link_twin.hpp"
 #include "botw/world.hpp"
 #include "ui/text_util.hpp"
 #include "ui/widgets.hpp"
@@ -9,7 +9,6 @@
 namespace players {
 namespace {
 
-constexpr const char* kActor = "Dm_Npc_Sheiker_Searcher_M_001";       // a person with no will of its own
 constexpr unsigned kMost = 16;
 constexpr float kAppear = 150, kVanish = 180;              // metres
 constexpr float kPi = 3.14159265f;
@@ -19,12 +18,14 @@ mp::Client* g_Client = nullptr;
 struct Shown {
     uint32_t number = 0, news = 0;
     bool wanted = false;
-    botw::Puppet puppet;
+    botw::LinkTwin twin;
     float x = 0, y = 0, z = 0, turn = 0;                   // where it is
     float fromX = 0, fromY = 0, fromZ = 0, fromTurn = 0;   // it goes from there to its last known place, in about the time until the next
     uint64_t since = 0;
     float ticks = 0;
     mp::Place to{};
+    bool posed = false;                                    // else they are too far away for the server to tell
+    botw::Pose pose{}, fromPose{}, toPose{};
 };
 Shown g_Shown[kMost];
 
@@ -48,6 +49,28 @@ void MapHere(char (&out)[32]) {
     for (unsigned i = 0; i < 32; ++i) out[i] = s.s[i];
 }
 
+static_assert(botw::kPoseBytes <= mp::kMaxPose && sizeof(mp::Look) == sizeof(botw::Look));
+template <class A, class B> void CopyLook(const A& from, B& to) {
+    for (int i = 0; i < 6; ++i) { for (int k = 0; k < 40; ++k) to.clothes[i][k] = from.clothes[i][k]; to.dye[i] = from.dye[i]; }
+    for (int i = 0; i < 3; ++i) for (int k = 0; k < 40; ++k) to.weapon[i][k] = from.weapon[i][k];
+}
+
+// While he changes them, one after the other is missing for a moment: only what has stayed for a while is told.
+void TellWhatLinkWears() {
+    static botw::Look s_Told{}, s_Last{};
+    static uint64_t s_Since = 0;
+    static bool s_Any = false;
+    botw::Look now;
+    if (!botw::LinkLook(now)) return;
+    if (!botw::Same(now, s_Last)) { s_Last = now; s_Since = base::Ticks(); }
+    if ((s_Any && botw::Same(now, s_Told)) || base::Ticks() - s_Since < base::kTicksPerSecond / 3) return;
+    s_Told = now;
+    s_Any = true;
+    mp::Look look;
+    CopyLook(now, look);
+    g_Client->Wears(look);
+}
+
 void TellWhereLinkIs(const botw::Matrix& link) {
     static botw::Matrix s_Last{};
     static uint64_t s_At = 0;
@@ -67,14 +90,22 @@ void TellWhereLinkIs(const botw::Matrix& link) {
     p.turn = botw::TurnOf(link);
     const bool up = s_Rise > 5 || s_Rise < -5;             // steeper than one can run
     p.motion = up ? mp::kInTheAir : s_Speed < 0.25f ? mp::kStand : s_Speed < 9 ? mp::kWalk : mp::kRun;     // m/s, squared
-    g_Client->At(p);
+    static botw::Pose s_Pose;
+    uint8_t bytes[botw::kPoseBytes];
+    if (!botw::LinkPose(s_Pose)) { g_Client->At(p); return; }
+    botw::pose::Pack(s_Pose, bytes);
+    g_Client->At(p, bytes, sizeof(bytes));
 }
 
 void Follow(Shown& s, const mp::Other& o) {
     const uint64_t now = base::Ticks();
     if (s.news != o.news) {
         const float jump = (o.place.x - s.x) * (o.place.x - s.x) + (o.place.y - s.y) * (o.place.y - s.y) + (o.place.z - s.z) * (o.place.z - s.z);
-        if (!s.news || jump > 15 * 15) { s.x = o.place.x; s.y = o.place.y; s.z = o.place.z; s.turn = o.place.turn; }
+        const bool anew = !s.news || jump > 15 * 15, had = s.posed && !anew;
+        s.fromPose = s.pose;
+        s.posed = botw::pose::Unpack(o.pose, o.poseSize, s.toPose);
+        if (!had) s.fromPose = s.toPose;
+        if (anew) { s.x = o.place.x; s.y = o.place.y; s.z = o.place.z; s.turn = o.place.turn; }
         s.fromX = s.x; s.fromY = s.y; s.fromZ = s.z; s.fromTurn = s.turn;
         float t = s.since ? static_cast<float>(now - s.since) : 0;         // how long the last one took to come
         const float least = 0.066f * static_cast<float>(base::kTicksPerSecond), most = 0.25f * static_cast<float>(base::kTicksPerSecond);
@@ -90,13 +121,14 @@ void Follow(Shown& s, const mp::Other& o) {
     s.y = s.fromY + (s.to.y - s.fromY) * k;
     s.z = s.fromZ + (s.to.z - s.fromZ) * k;
     s.turn = Around(s.fromTurn + Around(s.to.turn - s.fromTurn) * k);
+    if (s.posed) botw::pose::Between(s.fromPose, s.toPose, k, s.pose);
 }
 
 void OnFrame() {
     static mp::Other s_Others[mp::kMostOthers];
     botw::Matrix link;
     const bool there = botw::Link(link);
-    if (there) TellWhereLinkIs(link);
+    if (there) { TellWhereLinkIs(link); TellWhatLinkWears(); }
     const unsigned n = there ? g_Client->Others(s_Others, mp::kMostOthers) : 0;
     char map[32] = {};
     if (there) MapHere(map);
@@ -110,25 +142,24 @@ void OnFrame() {
         for (Shown& a : g_Shown) if (a.number == o.number) s = &a;
         const float far = Far(o.place.x, o.place.y, o.place.z, link), limit = s ? kVanish : kAppear;
         if (far > limit * limit) continue;
-        for (Shown& a : g_Shown) if (!s && !a.number && !a.puppet.OnItsWay()) s = &a;
+        for (Shown& a : g_Shown) if (!s && !a.number && !a.twin.OnItsWay()) s = &a;
         if (!s) break;
-        if (!s->number) { s->number = o.number; s->news = 0; s->since = 0; s->ticks = 0; base::Log("player %s comes into view", o.player); }
+        if (!s->number) { s->number = o.number; s->news = 0; s->since = 0; s->ticks = 0; s->posed = false; base::Log("player %s comes into view", o.player); }
         s->wanted = true;
         Follow(*s, o);
         const botw::Matrix at = botw::Standing(s->x, s->y, s->z, s->turn);
-        s->puppet.Update();
-        if (s->puppet.Here()) {
-            s->puppet.Move(at);
-            s->puppet.Play(s->to.motion == mp::kRun ? "Run" : s->to.motion == mp::kWalk ? "Walk" : "Wait");
-        } else if (!s->puppet.OnItsWay()) s->puppet.Make(kActor, at);
+        s->twin.Update();
+        if (o.dressed) { botw::Look look; CopyLook(o.look, look); s->twin.Wear(look); }
+        if (s->twin.Here()) s->twin.Stand(at, s->posed ? &s->pose : nullptr);
+        else if (o.dressed && !s->twin.OnItsWay()) s->twin.Make(at);
         Tag& t = s_Tags[tags++];
         t.x = s->x; t.y = s->y; t.z = s->z;
         for (unsigned k = 0; k < sizeof(t.name); ++k) t.name[k] = o.player[k];
     }
     for (Shown& s : g_Shown) {
         if (s.wanted) continue;
-        s.puppet.Update();                                 // one that was still being made is removed when it is there
-        if (s.number && there) { s.puppet.Remove(); s.number = 0; }        // not while the game is paused or loading
+        s.twin.Update();                                   // one that was still being made is removed when it is there
+        if (s.number && there) { s.twin.Remove(); s.number = 0; }        // not while the game is paused or loading
     }
     if (!there) return;
     mp::Lock l(g_Busy);
@@ -139,7 +170,7 @@ void OnFrame() {
 
 }  // namespace
 
-void Start(mp::Client& client) { g_Client = &client; botw::OnFrame(OnFrame); }
+void Start(mp::Client& client) { g_Client = &client; botw::StartTwins(); botw::OnFrame(OnFrame); }
 
 void DrawNames(ui::Canvas& c) {
     static Tag s_Tags[kMost];

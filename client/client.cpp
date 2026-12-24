@@ -22,7 +22,28 @@ void Client::GivePassword(const char* password) {
 }
 void Client::SetWhy(const char* text) { Lock l(m_Busy); Copy(m_Why, text); }
 void Client::Why(char (&out)[kMaxText + 1]) { Lock l(m_Busy); Copy(out, m_Why); }
-void Client::At(const Place& place) { Lock l(m_Busy); m_Place = place; m_Placed = true; }
+void Client::At(const Place& place) { At(place, nullptr, 0); }
+void Client::At(const Place& place, const void* pose, size_t size) {
+    Lock l(m_Busy);
+    m_Place = place;
+    m_PoseSize = size <= kMaxPose ? size : 0;
+    for (size_t i = 0; i < m_PoseSize; ++i) m_Pose[i] = static_cast<const uint8_t*>(pose)[i];
+    m_Placed = true;
+}
+void Client::Wears(const Look& look) {
+    Lock l(m_Busy);
+    m_Look = look;
+    for (int i = 0; i < 6; ++i) if (!GoodClothes(i, look.clothes[i])) m_Look.clothes[i][0] = 0;
+    for (int i = 0; i < 3; ++i) if (!GoodWeapon(i, look.weapon[i])) m_Look.weapon[i][0] = 0;
+    m_Dressed = m_LookNew = true;
+}
+void Client::Opened(const char* chest, const char* item) {
+    if (!GoodChest(chest)) return;
+    Lock l(m_Busy);
+    if (m_ChestCount == 64) return;
+    Copy(m_Chests[m_ChestCount].chest, chest);
+    Copy(m_Chests[m_ChestCount++].item, GoodItem(item) ? item : "");
+}
 
 unsigned Client::Others(Other* out, unsigned most) {
     if (m_State != State::Online) return 0;
@@ -134,17 +155,20 @@ bool Client::Work(uint64_t now) {
         if (!Send(ping)) return false;
     }
     if (now - m_PlaceAt >= setup.placeMs) {
-        static_assert(sizeof(Place) < 64);
-        Place p{};
-        bool any;
-        { Lock l(m_Busy); p = m_Place; any = m_Placed; m_Placed = false; }
-        if (any) {
-            m_PlaceAt = now;
-            Writer here(Kind::Here);
-            here.Where(p);
-            if (!Send(here)) return false;
+        Writer here(Kind::Here), look(Kind::Look);
+        bool any, dressed;
+        {
+            Lock l(m_Busy);
+            any = m_Placed;
+            dressed = m_LookNew;
+            if (any) here.Where(m_Place).Bytes(m_Pose, m_PoseSize);
+            if (dressed) look.Wears(m_Look);
+            m_Placed = m_LookNew = false;
         }
+        if (any) m_PlaceAt = now;
+        if ((dressed && !Send(look)) || (any && !Send(here))) return false;
     }
+    if (!SendChests()) return false;
     size_t addons;
     { Lock l(m_Busy); addons = m_AddonSize; }
     if (addons) {                                          // only this thread takes away, others only add at the end
@@ -154,6 +178,21 @@ bool Client::Work(uint64_t now) {
         m_AddonSize -= addons;
     }
     return m_Mode != kTheirs || !m_HaveSaves || m_Uploading || !setup.saves->Changed() || SendSaves();
+}
+
+bool Client::SendChests() {
+    for (;;) {
+        Writer m(Kind::Opened);
+        {
+            Lock l(m_Busy);
+            if (!m_ChestCount) return true;
+            m.Text(m_Chests[0].chest).Text(m_Chests[0].item);
+        }
+        if (!Send(m)) return false;                        // it stays in the list for the next connection
+        Lock l(m_Busy);                                    // only this thread takes away, others only add at the end
+        --m_ChestCount;
+        for (unsigned i = 0; i < m_ChestCount; ++i) m_Chests[i] = m_Chests[i + 1];
+    }
 }
 
 bool Client::SendSaves() {
@@ -220,6 +259,7 @@ bool Client::Take(Kind kind, Reader fields) {
             m_Mode = mode;
             m_Number = number;
             m_PlaceAt = 0;
+            { Lock l(m_Busy); m_LookNew = m_Dressed; }
             SetWhy("");
             m_State = State::Online;
             Show(text);
@@ -264,7 +304,31 @@ bool Client::Take(Kind kind, Reader fields) {
             Place p{};
             if (!fields.Where(p)) return true;
             Lock l(m_Busy);
-            if (Other* o = Find(number); o && !(o->placed && Equal(o->place, p))) { o->place = p; o->placed = true; ++o->news; }
+            size_t size;
+            const uint8_t* pose = fields.Rest(size);
+            if (Other* o = Find(number); o && size <= kMaxPose) {
+                if (!size && o->placed && Equal(o->place, p) && !o->poseSize) return true;
+                o->place = p;
+                o->placed = true;
+                for (size_t i = 0; i < size; ++i) o->pose[i] = pose[i];
+                o->poseSize = static_cast<uint16_t>(size);
+                ++o->news;
+            }
+            return true;
+        }
+        case Kind::Looks: {
+            const uint32_t number = fields.U32();
+            Look look;
+            if (!fields.Wears(look)) return true;
+            Lock l(m_Busy);
+            if (Other* o = Find(number)) { o->look = look; o->dressed = true; }
+            return true;
+        }
+        case Kind::Opened: {
+            char chest[kMaxChest], item[kMaxThing];
+            const bool good = fields.Name(chest) && fields.Name(item);
+            fields.Text(text);
+            if (good && fields.Ok() && GoodChest(chest) && GoodItem(item) && setup.opened) setup.opened(chest, item, text);
             return true;
         }
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);

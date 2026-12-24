@@ -1,5 +1,5 @@
 #pragma once
-// The other players in this player's world.
+// The other players in this player's world: as Link, in what they wear, moving as they do.
 #include "client/client.hpp"
 #include "ui/draw.hpp"
 

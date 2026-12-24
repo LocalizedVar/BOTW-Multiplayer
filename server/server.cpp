@@ -2,6 +2,8 @@
 #include "server.hpp"
 #include <algorithm>
 #include <chrono>
+#include <fstream>
+#include <sstream>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -11,12 +13,19 @@ namespace {
 constexpr size_t kMostWaiting = 1024 * 1024;               // of a player who doesn't read
 constexpr size_t kSaveAhead = 128 * 1024;                  // of a save, on its way to a player
 constexpr size_t kMostSaved = 16 * 1024 * 1024;            // of one player, in one go
+constexpr float kInSight = 250;                            // metres: further away nobody sees how someone stands
+constexpr size_t kMostChests = 10000;                      // the game has about 1700
 constexpr int kMostWrong = 5;                              // passwords from one address; then it has to wait
 constexpr uint64_t kWrongMs = 60000;
 
 uint64_t Now() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+bool InSight(const Place& a, const Place& b) {
+    const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+    return strcmp(a.map, b.map) == 0 && x * x + y * y + z * z < kInSight * kInSight;
 }
 
 bool SameName(const std::string& a, const std::string& b) { return _stricmp(a.c_str(), b.c_str()) == 0; }
@@ -33,6 +42,9 @@ struct Server::Peer {
     uint8_t nonce[kNonce] = {};
     bool placed = false;
     Place place{};
+    std::string pose;
+    bool dressed = false;
+    Look look{};
     SaveFiles toSend, arriving;
     std::string file;                                      // of `arriving`, the one that is coming
     size_t sent = 0, fileSize = 0, arrived = 0;
@@ -85,6 +97,7 @@ void Server::Send(uint32_t player, const char* channel, const void* data, size_t
 }
 
 bool Server::Start(std::string& why) {
+    ReadChests();
     sockaddr_in at{};
     at.sin_family = AF_INET;
     at.sin_port = htons(m_Setup.port);
@@ -192,15 +205,30 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
         }
         case Kind::Here: {
             Place at{};
-            if (!fields.Where(at) || !fields.Done()) return false;
+            size_t size;
+            const bool good = fields.Where(at);
+            const uint8_t* pose = fields.Rest(size);
+            if (!good || size > kMaxPose) return false;
             if (!m_Events->Moved(p.number, at) || p.leaving) return true;
             p.place = at;
             p.placed = true;
-            Writer m(Kind::There);
-            m.U32(p.number).Where(at);
+            p.pose.assign(reinterpret_cast<const char*>(pose), size);
+            Writer whole(Kind::There), place(Kind::There);
+            whole.U32(p.number).Where(at).Bytes(pose, size);
+            place.U32(p.number).Where(at);
+            for (const auto& o : m_Peers)
+                if (o && o->number && !o->leaving && o.get() != &p) Send(*o, o->placed && InSight(o->place, at) ? whole : place);
+            return true;
+        }
+        case Kind::Look: {
+            if (!fields.Wears(p.look) || !fields.Done()) return false;
+            p.dressed = true;
+            Writer m(Kind::Looks);
+            m.U32(p.number).Wears(p.look);
             SendAll(0, m, &p);
             return true;
         }
+        case Kind::Opened: return TakeChest(p, fields);
         case Kind::Addon: {
             char channel[kMaxText + 1];
             fields.Text(channel);
@@ -290,13 +318,69 @@ bool Server::LetIn(Peer& p) {
         Writer m(Kind::Joined);
         m.U32(other->number).Text(other->player.c_str());
         Send(p, m);
+        if (other->dressed) {
+            Writer look(Kind::Looks);
+            look.U32(other->number).Wears(other->look);
+            Send(p, look);
+        }
         if (!other->placed) continue;
         Writer there(Kind::There);
-        there.U32(other->number).Where(other->place);
+        there.U32(other->number).Where(other->place).Bytes(other->pose.data(), other->pose.size());
         Send(p, there);
     }
+    // Not those they have opened themself: with an older save these are closed again, and what is in them is theirs.
+    for (const auto& [name, chest] : m_Chests) if (!SameName(chest.who, p.player)) SendChest(p, name);
     m_Setup.say("#" + std::to_string(p.number) + " " + p.player + " joined");
     m_Events->Joined(p.number);
+    return true;
+}
+
+// ---- chests ----------------------------------------------------------------
+// The file has a line for each: its name, what was in it (- is nothing), who opened it.
+
+void Server::ReadChests() {
+    if (m_Setup.chests.empty()) return;
+    std::ifstream in(m_Setup.chests);
+    std::string line, name, item, who;
+    size_t bad = 0;
+    while (std::getline(in, line)) {
+        std::istringstream words(line);
+        if (!(words >> name)) continue;
+        if (!(words >> item >> who) || !GoodChest(name.c_str()) || !GoodItem(item == "-" ? "" : item.c_str()) || !GoodName(who.c_str())) { ++bad; continue; }
+        m_Chests.try_emplace(name, item == "-" ? "" : item, who);
+    }
+    in.clear();
+    if (in.is_open() && in.seekg(-1, std::ios::end) && in.get() != '\n') std::ofstream(m_Setup.chests, std::ios::app) << '\n';      // cut off by an editor
+    if (bad) m_Setup.say(m_Setup.chests.string() + ": " + std::to_string(bad) + " lines make no sense and were skipped");
+}
+
+// The keys of a shrine are needed by everyone who does it alone. So are two things a quest or a shrine waits for, unless everyone gets them.
+bool Server::Shares(const std::string& item) const {
+    if (item.starts_with("KeySmall")) return false;
+    return m_Setup.sharedProgression || (item != "Obj_Maracas" && item != "Obj_Armor_115_Head");
+}
+
+void Server::SendChest(Peer& p, const std::string& name) {
+    const Chest& c = m_Chests[name];
+    if (!Shares(c.item)) return;
+    Writer m(Kind::Opened);
+    m.Text(name.c_str()).Text(m_Setup.sharedProgression ? c.item.c_str() : "").Text(c.who.c_str());
+    Send(p, m);
+}
+
+bool Server::TakeChest(Peer& p, Reader& fields) {
+    char name[kMaxChest], item[kMaxThing];
+    if (!fields.Name(name) || !fields.Name(item) || !fields.Done() || !GoodChest(name) || !GoodItem(item)) return false;
+    if (m_Chests.contains(name) || m_Chests.size() >= kMostChests) return true;    // opened before, and everyone has been told
+    if (!m_Events->Opened(p.number, name, item) || p.leaving) return true;
+    m_Chests[name] = {item, p.player};
+    m_Setup.say(p.player + " opened " + name + (item[0] ? std::string(", ") + item : ""));
+    if (!m_Setup.chests.empty()) {
+        std::ofstream out(m_Setup.chests, std::ios::app);
+        out << name << ' ' << (item[0] ? item : "-") << ' ' << p.player << std::endl;
+        if (!out) m_Setup.say("CAN'T WRITE " + m_Setup.chests.string() + ". Is the disk full?");
+    }
+    for (const auto& o : m_Peers) if (o && o->number && !o->leaving && o.get() != &p) SendChest(*o, name);
     return true;
 }
 

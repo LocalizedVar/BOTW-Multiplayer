@@ -1,6 +1,7 @@
 # BOTW-Multiplayer
 
-Breath of the Wild with other people: a server, and a mod that joins it and shows the other players in your world. **Everyone has their own progress**; nothing of it is shared.
+Breath of the Wild with other people: a server, and a mod that joins it and shows the other players in your world, as Link, in what they wear, moving as they do. **Everyone has their own progress**, only treasure chests are
+opened for all.
 It is the plain game. The randomizer is to become an addon of the server later.
 
 **Closed source.** Nothing in here is to be passed on.
@@ -9,9 +10,9 @@ It is the plain game. The randomizer is to become an addon of the server later.
 |---|---|
 | `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `sha256.hpp`: the login |
 | `client/` | The client for any mod. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
-| `mod/` | The mod: join screen, other players, saves of the server |
+| `mod/` | The mod: join screen, other players, shared chests, saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
 | `server/` | The server, in C++, Windows only so far. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
-| `tests/` | The real client against the real server, in five parts at once |
+| `tests/` | The real client against the real server, in seven parts at once |
 
 ## Building and testing
 
@@ -25,7 +26,7 @@ Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in 
 
 ## Playing
 
-1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself.
+1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, and `chests.txt` once a chest is opened.
 2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
@@ -40,6 +41,16 @@ Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in 
 | `Port` | 26190 | TCP |
 | `MaxPlayers` | 16 | Up to 64 |
 | `AllowClientSaves` | true | See below |
+| `SharedProgression` | false | What the others get from a chest someone opens. See below |
+
+**Chests**: whoever opens one opens it for everyone, those who join later included.
+
+-   `SharedProgression = false`: only the one who opened it gets what is in it. For all others it is open and empty.
+-   `SharedProgression = true`: everyone gets it, with a line on the screen. Who has no room for it finds the chest closed until they do.
+-   Never shared: small keys of shrines, everyone needs their own. Without `SharedProgression` neither are the maracas (a quest) and the Thunder Helm (`Obj_Armor_115_Head`).
+-   **With `AllowClientSaves = true` this goes into the players' own saves.** A chest someone else has emptied stays empty there, also when they play alone later.
+-   The server keeps them in `chests.txt`: chest, what was in it, who opened it. Delete the file (while the server is off) to begin anew; delete a line for one chest.
+-   Others see it when the opener closes the box that tells what was in it. An opened chest is gone when one comes back to that place: the game does that by itself.
 
 **`AllowClientSaves = true`**: everyone uses the saves of their own game, whatever is in them. The server keeps nothing, and there are no passwords.
 
@@ -57,20 +68,28 @@ The server doesn't check for cheating. An addon can: see `moved`, `saving` and `
 ## Addons of the server
 
 A DLL in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other addons'; missing ones are added there with their usual value.
-`server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, and of messages from mods; it can keep someone out, hide a move, turn down a save, write on
+`server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, open a chest, and of messages from mods; it can keep someone out, hide a move, keep a chest from being shared, turn down a save, write on
 the screen and send messages to a mod. It runs inside the server: only use ones you trust.
 
 ## State (24 Dec 2026)
 
-**Seen in Eden**, two games and the server on one PC: each sees the other stand, turn, walk, with the name above; joining with and without password; a save made in the game arriving at the
-server, and being loaded from there; the player's own save unchanged; the server ending and coming back.
+**Seen in Eden**, two games and the server on one PC:
+
+-   Each sees the other as Link with the same clothes, weapon, shield and bow, with the name above: standing, running, crouching, opening a chest, sword, bow, shield. A change of clothes
+    arrives within a second. After loading a save the other is there again. Up to eight Links side by side in one game, in different clothes (a test without the network).
+-   A chest opened by one opens in front of the other, with its content or without it, also for who joins later or loads an older save.
+-   Joining with and without password; a save made in the game arriving at the server and being loaded from there; the server ending and coming back (0.1.0, not looked at again since).
+
+**How it works**: a player sends their pose, 405 bytes, about 15 times a second, so there is no list of animations that could miss one. That makes about 7 KB a second from each player to
+each other one within 250 m in the same place; the server leaves it out for the others.
 
 **Not there yet:**
 
--   Other players look like a Sheikah traveller, all the same, and only stand, walk or run. No gliding, climbing, swimming, fighting, horses, or what they wear.
+-   What isn't clothes or one of the three weapons: paraglider, horses, runes, arrows, torches and branches held as weapons, things carried. A gliding player hangs from nothing.
+-   The face doesn't move with the player's. Others can't be touched or hit, and enemies don't see them.
 -   Enemies, items on the ground, weather, time of day: every game has its own.
 
-**Not tried:** two PCs, the internet, more than two games, shrines, a real Switch.
+**Not tried:** two PCs, the internet, more than two games, shrines, climbing, swimming and gliding, all sets of armour, a real Switch.
 
 ## Names of releases
 

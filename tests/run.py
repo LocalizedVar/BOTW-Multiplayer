@@ -21,8 +21,8 @@ def part(name):                                            # every part is a pro
     return f'-- {name}\n{r.stdout}{r.stderr}', r.returncode
 
 
-with ThreadPoolExecutor(5) as ex:
-    done = list(ex.map(part, ['messages', 'joining', 'world', 'saves', 'addons']))
+with ThreadPoolExecutor(7) as ex:
+    done = list(ex.map(part, ['messages', 'joining', 'world', 'links', 'chests', 'saves', 'addons']))
 print(''.join(text for text, _ in done), end='')
 bad = sum(rc != 0 for _, rc in done)
 print(f'{bad} PARTS FAILED' if bad else 'ALL OK')

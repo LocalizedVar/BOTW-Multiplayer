@@ -19,6 +19,7 @@ public:
     void Left(uint32_t player) override;
     bool Moved(uint32_t player, const Place& place) override;
     void Message(uint32_t player, const char* channel, const uint8_t* data, size_t size) override;
+    bool Opened(uint32_t player, const char* chest, const char* item) override;
     bool Saving(uint32_t player, const std::string& file, const std::string& content) override;
 
     struct Plugin;

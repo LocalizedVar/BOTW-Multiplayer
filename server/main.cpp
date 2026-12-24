@@ -1,4 +1,4 @@
-// BOTW-Multiplayer-Server.exe. All its files are next to it: server.cfg, plugins/, players/.
+// BOTW-Multiplayer-Server.exe. All its files are next to it: server.cfg, plugins/, players/, chests.txt.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -42,7 +42,13 @@ int wmain(int argc, wchar_t** argv) {
         "true:  everyone plays with the save file of their own game, and saves there. The server keeps nothing.\n"
         "false: the server keeps the saves, in players/. Players log in with a name and a password, which they choose when they first join.\n"
         "       Their own save files are not used and not changed while they play here.");
+    setup.sharedProgression = config.Yes("SharedProgression", false,
+        "A chest that one player opens is opened for everyone.\n"
+        "true:  the others also get what was in it.\n"
+        "false: only the player who opened it does. For the others the chest is empty.\n"
+        "The opened ones are kept in chests.txt. Without that file the server starts with none.");
     setup.players = home / "players";
+    setup.chests = home / "chests.txt";
     for (const std::string& line : config.Complaints()) Say("server.cfg: " + line);
 
     mp::Server server(setup);
@@ -52,7 +58,7 @@ int wmain(int argc, wchar_t** argv) {
     {
         mp::Plugins plugins(server, home / "plugins", Say);
         plugins.Load();
-        Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Saves: " + (setup.allowClientSaves ? "the players' own" : "kept here") + ". Ctrl+C ends it.");
+        Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Saves: " + (setup.allowClientSaves ? "the players' own" : "kept here") + ". Chests: " + (setup.sharedProgression ? "everyone gets what is in them" : "one gets what is in them") + ". Ctrl+C ends it.");
         auto last = std::chrono::steady_clock::now();
         while (!g_Stop) {
             server.Step(50);

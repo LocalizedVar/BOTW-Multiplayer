@@ -117,6 +117,10 @@ bool Plugins::Moved(uint32_t n, const Place& at) {
 void Plugins::Message(uint32_t n, const char* channel, const uint8_t* data, size_t size) {
     for (const auto& p : m_All) if (p->does.message) p->does.message(n, channel, data, static_cast<uint32_t>(size));
 }
+bool Plugins::Opened(uint32_t n, const char* chest, const char* item) {
+    for (const auto& p : m_All) if (p->does.opened && !p->does.opened(n, chest, item)) return false;
+    return true;
+}
 bool Plugins::Saving(uint32_t n, const std::string& file, const std::string& content) {
     for (const auto& p : m_All) if (p->does.saving && !p->does.saving(n, file.c_str(), content.data(), static_cast<uint32_t>(content.size()))) return false;
     return true;

@@ -1,5 +1,5 @@
 // BOTW Multiplayer, the mod: joins a server before the title screen, then shows the other players in the world.
-// Everyone keeps their own progress. How it is told apart whose save is used: session_saves.hpp.
+// Chests are opened for everyone, else everyone keeps their own progress. How it is told apart whose save is used: session_saves.hpp.
 #include "base/files.hpp"
 #include "base/hook.hpp"
 #include "base/log.hpp"
@@ -13,6 +13,7 @@
 #include "join_menu.hpp"
 #include "players.hpp"
 #include "session_saves.hpp"
+#include "shared_chests.hpp"
 #include "ui/game_font.hpp"
 #include "version.hpp"
 
@@ -167,6 +168,7 @@ void ModMain() {
     botw::StartWorld();
     botw::HoldStart([] { return saves::Decided() == saves::kUndecided; });
     players::Start(g_Client);
+    shared_chests::Start(g_Client, Show);
     dev::StartRemote();
     base::Log("%s started, %u hooks set, %u failed", MOD_VERSION, base::HookCount(), base::HooksFailed());
 }
