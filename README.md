@@ -1,7 +1,12 @@
 # BOTW-Multiplayer
 
-Breath of the Wild with other people: a server, and a mod that joins it and shows the other players in your world, as Link, in what they wear, moving as they do. **Everyone has their own progress**, only treasure chests are
-opened for all.
+Breath of the Wild 1.9.0 with other people, in an emulator: a server, and a mod that joins it. Version 0.2.0.
+
+-   The other players are in your world as Link, in the clothes and with the weapons they have, moving as they do, with their name above.
+-   **Everyone has their own progress.** Only treasure chests are opened for all; whether all get what is in them is a setting.
+-   Everyone plays with their own save, or the server keeps the saves, with a password for each player.
+-   The server can be extended with addons.
+
 It is the plain game. The randomizer is to become an addon of the server later.
 
 **Closed source.** Nothing in here is to be passed on.
@@ -13,6 +18,7 @@ It is the plain game. The randomizer is to become an addon of the server later.
 | `mod/` | The mod: join screen, other players, shared chests, saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
 | `server/` | The server, in C++, Windows only so far. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
 | `tests/` | The real client against the real server, in seven parts at once |
+| `tools/` | What makes files of the mod from the game's own. The game's files themselves are not in here |
 
 ## Building and testing
 
@@ -28,6 +34,7 @@ Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in 
 
 1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, and `chests.txt` once a chest is opened.
 2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
+    A mod and a server of different versions may not fit together; the join screen says so then. 0.1.0 can't join 0.2.0.
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
 `sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
@@ -68,17 +75,18 @@ The server doesn't check for cheating. An addon can: see `moved`, `saving` and `
 ## Addons of the server
 
 A DLL in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other addons'; missing ones are added there with their usual value.
-`server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, open a chest, and of messages from mods; it can keep someone out, hide a move, keep a chest from being shared, turn down a save, write on
-the screen and send messages to a mod. It runs inside the server: only use ones you trust.
+`server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, open a chest, and of messages from mods; it can keep someone out, hide a move,
+keep a chest from being shared, turn down a save, write on the screen and send messages to a mod. It runs inside the server: only use ones you trust.
 
 ## State (24 Dec 2026)
 
 **Seen in Eden**, two games and the server on one PC:
 
 -   Each sees the other as Link with the same clothes, weapon, shield and bow, with the name above: standing, running, crouching, opening a chest, sword, bow, shield. A change of clothes
-    arrives within a second. After loading a save the other is there again. Up to eight Links side by side in one game, in different clothes (a test without the network).
+    arrives, too. After loading a save the other is there again. Up to eight Links side by side in one game, in different clothes (a test without the network).
 -   A chest opened by one opens in front of the other, with its content or without it, also for who joins later or loads an older save.
 -   Joining with and without password; a save made in the game arriving at the server and being loaded from there; the server ending and coming back (0.1.0, not looked at again since).
+-   A new game, begun by both at once, through the opening until Link can walk.
 
 **How it works**: a player sends their pose, 405 bytes, about 15 times a second, so there is no list of animations that could miss one. That makes about 7 KB a second from each player to
 each other one within 250 m in the same place; the server leaves it out for the others.
