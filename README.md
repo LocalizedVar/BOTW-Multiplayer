@@ -1,44 +1,76 @@
 # BOTW-Multiplayer
 
-The MultiplayerSDK (a client for mods of Breath of the Wild) and the server it talks to. Neither knows anything about the randomizer.
+Breath of the Wild with other people: a server, and a mod that joins it and shows the other players in your world. **Everyone has their own progress**; nothing of it is shared.
+It is the plain game. The randomizer is to become an addon of the server later.
 
 **Closed source.** Nothing in here is to be passed on.
 
 | Path | What |
 |---|---|
-| `shared/protocol.hpp` | What the two say to each other. Both are built from it |
-| `client/` | The client. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
-| `server/` | The server, in C++. Windows only so far; only `server.cpp` calls the system |
-| `examples/hello` | A mod that connects and stays connected, and changes nothing in the game |
-| `tests/` | The real client against the real server, and nonsense against the server |
+| `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `sha256.hpp`: the login |
+| `client/` | The client for any mod. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
+| `mod/` | The mod: join screen, other players, saves of the server |
+| `server/` | The server, in C++, Windows only so far. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
+| `tests/` | The real client against the real server, in five parts at once |
 
 ## Building and testing
 
 ```powershell
-py -3.12 -I build.py           # build\server\BOTW-Multiplayer-Server.exe and build\hello\exefs
+py -3.12 -I build.py           # build\server (program and plugins) and build\mod\exefs
+py -3.12 -I build.py dev       # build\dev\exefs, steered by a file, for tests. Never give it to anyone
 py -3.12 -I tests\run.py       # must end with ALL OK
 ```
 
 Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in the folder next to this one (or where `BOTW_MODDING_SDK` says).
 
-## Trying it
+## Playing
 
-1.  Start the server. It listens on 127.0.0.1, port 26190: only this PC can connect. `--listen 0.0.0.0` lets others in, `--port` changes the port.
-2.  Put `build\hello\exefs` into a folder of its own in `load\01007EF00011E000`, **without another mod that has a `subsdk9`**, such as the randomizer.
-3.  Start the game. `sd:/BOTW Multiplayer/connect.txt` holds server, port and player name; it is made at the first start. Eden's log has the lines with `[Multiplayer]`.
+1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself.
+2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
+3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
-## Facts
+`sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
 
--   The game never uses the network itself. `nn::nifm` and `nn::socket` of its SDK work once they are set up, and its permissions already allow it.
--   The client runs on a thread of its own, so waiting never holds up the game. It must not call the game: the game's thread asks the client.
--   Over TCP. Numbers are little-endian on every machine, so a Wii U could join.
--   Seen in Eden on 24 Dec 2026, client and server on one PC: joining, answers in 0 to 11 ms at 30 frames a second, the server ending and coming back.
--   **Not tried:** two PCs, two games at once, the internet, a real Switch.
--   **Before it goes on the internet:** there is no password and no encryption yet.
+## server.cfg
 
-## Next
+| Setting | Usual value | |
+|---|---|---|
+| `Name` | My BOTW server | |
+| `Address` | 127.0.0.1 | Only this PC. `0.0.0.0` lets everyone in who can reach it |
+| `Port` | 26190 | TCP |
+| `MaxPlayers` | 16 | Up to 64 |
+| `AllowClientSaves` | true | See below |
 
-Rooms, a list of sent items that the server keeps, and a number in the save up to which a player has them.
+**`AllowClientSaves = true`**: everyone uses the saves of their own game, whatever is in them. The server keeps nothing, and there are no passwords.
+
+**`AllowClientSaves = false`**: the server keeps the saves. At the first time a player chooses a password; from then on the name is theirs. The game gets all its save files from the
+server and sends back what it writes. The player's own saves are neither read nor written.
+
+-   They are in `players\<name>+\`: `account.txt` and `save\`. To let someone choose a new password, delete their `account.txt`; the save stays.
+-   While playing, the files are in `sd:/BOTW Multiplayer/session/`. If the server is away, saves are sent when it is back. **If the game is closed before that, the server doesn't have
+    them**; that session's folder is left alone until the next but one.
+-   The password never crosses the network, and the server only has a salted value that can't be used to log in. All else is sent as it is, without encryption.
+-   Five wrong passwords from one address: it has to wait a minute.
+
+The server doesn't check for cheating. An addon can: see `moved`, `saving` and `kick`.
+
+## Addons of the server
+
+A DLL in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other addons'; missing ones are added there with their usual value.
+`server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, and of messages from mods; it can keep someone out, hide a move, turn down a save, write on
+the screen and send messages to a mod. It runs inside the server: only use ones you trust.
+
+## State (24 Dec 2026)
+
+**Seen in Eden**, two games and the server on one PC: each sees the other stand, turn, walk, with the name above; joining with and without password; a save made in the game arriving at the
+server, and being loaded from there; the player's own save unchanged; the server ending and coming back.
+
+**Not there yet:**
+
+-   Other players look like a Sheikah traveller, all the same, and only stand, walk or run. No gliding, climbing, swimming, fighting, horses, or what they wear.
+-   Enemies, items on the ground, weather, time of day: every game has its own.
+
+**Not tried:** two PCs, the internet, more than two games, shrines, a real Switch.
 
 ## Names of releases
 

@@ -40,9 +40,8 @@ ui::Str<128> PathOf(const char* name) { ui::Str<128> p; p.Add(kFolder).Ch('/').C
 bool Redirect(const char* path, base::FileUse use, char (&other)[128]) {
     if (!ui::StartsWith(path, "save:/")) return false;
     if (g_Whose == kUndecided) {
-        if (use == base::FileUse::Look) return false;      // the game's main thread, right at the start: it must not wait
-        base::Log("saves: %s has to wait", path);
-        while (g_Whose == kUndecided) base::Sleep(20);
+        base::Log("saves: %s is used too early", path);    // can't happen; and then the player's own is the right one
+        g_Whose = kOwn;
     }
     if (g_Whose != kServer) return false;
     const char* name = path + 6;

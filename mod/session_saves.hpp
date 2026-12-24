@@ -1,5 +1,5 @@
 #pragma once
-// Whose save files the game uses. Until Decide() the game's saving thread waits; it asks for the first time at the title.
+// Whose save files the game uses. Decide() has to come before the game looks for its saves: main.cpp holds it that long.
 //
 // kOwn     the game's own, untouched by us.
 // kServer  files in "sd:/BOTW Multiplayer/session/": the client fills it when joining, and what the game saves there is sent

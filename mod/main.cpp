@@ -75,7 +75,7 @@ void Show(const char* text) {
 void DrawLines(ui::Canvas& c) {
     mp::Lock l(g_Busy);
     const uint64_t now = base::Ticks();
-    float y = 110;                                         // below the hearts
+    float y = 150;                                         // below the hearts and the buttons
     for (const auto& line : g_Lines) {
         if (line.until <= now) continue;
         const float left = static_cast<float>(line.until - now) / static_cast<float>(base::kTicksPerSecond), a = left < 1 ? left : 1;
@@ -165,6 +165,7 @@ void ModMain() {
     base::screen::Start();
     base::screen::OnFrame(OnFrame);
     botw::StartWorld();
+    botw::HoldStart([] { return saves::Decided() == saves::kUndecided; });
     players::Start(g_Client);
     dev::StartRemote();
     base::Log("%s started, %u hooks set, %u failed", MOD_VERSION, base::HookCount(), base::HooksFailed());

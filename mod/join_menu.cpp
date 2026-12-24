@@ -124,7 +124,7 @@ void JoinMenu::Draw(Canvas& c) {
         c.Hint(640 - c.HintWidth(Icon::B, "Cancel") * 0.5f, 390, Icon::B, "Cancel", Pal::kDim);
     } else if (m_Page != kForm) {
         DrawKeys(c);
-        if (m_Why.n) c.TextFit(f, 640, 92, 26, 900, m_Why.s, Pal::kWarn, Align::Center);
-        else if (m_Page != kField && !m_Known) c.TextFit(f, 640, 92, 22, 1000, "Use one that you use nowhere else.", Pal::kDim, Align::Center);
+        if (m_Why.n) c.TextFit(f, 640, 617, 26, 900, m_Why.s, Pal::kWarn, Align::Center);
+        else if (m_Page != kField && !m_Known) c.TextFit(f, 640, 619, 22, 1000, "Use one that you use nowhere else.", Pal::kDim, Align::Center);
     }
 }

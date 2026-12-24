@@ -362,7 +362,12 @@ static void Joining() {
         Until([&] { return a.client.Pongs() >= 1; });
         s.reset();
         Check(Until([&] { return a.client.Now() != State::Online; }), "the client notices that the server is gone");
-        net::Sleep(300);
+        net::Sleep(1200);
+        {
+            std::lock_guard g(a.lock);
+            const size_t first = a.shown.find("Connection lost");
+            Check(first != std::string::npos && a.shown.find("Connection lost", first + 1) == std::string::npos, "and says so once, however often it tries");
+        }
         const uint32_t before = a.client.Pongs();
         s = std::make_unique<Running>(p);
         Check(Until([&] { return a.client.Pongs() > before; }), "and comes back when the server does");

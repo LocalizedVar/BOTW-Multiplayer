@@ -69,12 +69,12 @@ void Client::Run() {
     bool told = false;                                     // one line for a server that is away, not one per try
     while (!m_Stop) {
         m_State = State::Connecting;
+        m_Number = 0;                                      // else a failed try would look like one more lost connection
         m_Connection = network::Open(setup.address, setup.port);
         if (m_Connection < 0) {
             if (!told) Say("the server can't be reached, trying again");
             told = true;
         } else {
-            m_Number = 0;
             Talk(m_Connection);
             network::Close(m_Connection);
             m_Connection = -1;
