@@ -31,9 +31,11 @@ protected:
     ~SaveStore() = default;
 };
 
-class Lock {                                               // for a few lines at a time
+// For a few lines at a time. Whoever waits really has to sleep: the game's thread goes before ours, so with Sleep(0) it would
+// never let ours run on to give the lock back, and the game would stand still for good (24 Dec 2026).
+class Lock {
 public:
-    explicit Lock(std::atomic_flag& f) : m_F(f) { while (m_F.test_and_set(std::memory_order_acquire)) network::Sleep(0); }
+    explicit Lock(std::atomic_flag& f) : m_F(f) { while (m_F.test_and_set(std::memory_order_acquire)) network::Sleep(1); }
     ~Lock() { m_F.clear(std::memory_order_release); }
     Lock(const Lock&) = delete;
 private:
