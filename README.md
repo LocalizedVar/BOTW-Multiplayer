@@ -1,9 +1,13 @@
 # BOTW-Multiplayer
 
-Breath of the Wild 1.9.0 with other people, in an emulator: a server, and a mod that joins it. Version 0.2.0.
+Breath of the Wild 1.9.0 with other people, in an emulator: a server, and a mod that joins it. Version 0.3.0.
 
 -   The other players are in your world as Link, in the clothes and with the weapons they have, moving as they do, with their name above.
--   **Everyone has their own progress.** Only treasure chests are opened for all; whether all get what is in them is a setting.
+-   **One world**: what someone takes, breaks or kills is gone for all, enemies nearby move for all as in the game of one of them, and what is dropped can be taken by anyone.
+    Treasure chests are opened for all; whether all get what is in them is a setting.
+-   **Everyone has their own progress** otherwise: quests, shrines, hearts.
+-   Players can hurt each other, if the server allows it.
+-   A console in the game (D-Pad down and A) that skips cutscenes and shows text at once.
 -   Everyone plays with their own save, or the server keeps the saves, with a password for each player.
 -   The server can be extended with addons.
 
@@ -13,31 +17,35 @@ It is the plain game. The randomizer is to become an addon of the server later.
 
 | Path | What |
 |---|---|
-| `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `sha256.hpp`: the login |
+| `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `sha256.hpp`: the login. `sockets.hpp`: the network of Windows and Linux |
 | `client/` | The client for any mod. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
-| `mod/` | The mod: join screen, other players, shared chests, saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
-| `server/` | The server, in C++, Windows only so far. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
-| `tests/` | The real client against the real server, in seven parts at once |
+| `mod/` | The mod: join screen, console, other players, shared chests and world (`shared_world`), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
+| `server/` | The server, in C++, for Windows and Linux. `linux/SETUP.md`: how to run it on a Linux machine. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
+| `tests/` | The real client against the real server, in nine parts at once |
 | `tools/` | What makes files of the mod from the game's own. The game's files themselves are not in here |
 
 ## Building and testing
 
 ```powershell
 py -3.12 -I build.py           # build\server (program and plugins) and build\mod\exefs
+py -3.12 -I build.py linux     # build\BOTW-Multiplayer-Server-linux-x86_64.tar.gz and -arm64.tar.gz
 py -3.12 -I build.py dev       # build\dev\exefs, steered by a file, for tests. Never give it to anyone
 py -3.12 -I tests\run.py       # must end with ALL OK
 ```
 
-Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in the folder next to this one (or where `BOTW_MODDING_SDK` says).
+Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by itself; the mod also devkitA64 and BOTW-ModdingSDK in the folder next to this one (or where `BOTW_MODDING_SDK` says).
 
 ## Playing
 
 1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, and `chests.txt` once a chest is opened.
 2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
-    A mod and a server of different versions may not fit together; the join screen says so then. 0.1.0 can't join 0.2.0.
+    A mod and a server of different versions may not fit together; the join screen says so then. 0.3.0 can't join 0.2.0, or the other way round.
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
 `sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
+
+**The console**: hold D-Pad down and press A. It has *Skip cutscenes* (Off, On, All: also the three the game never lets one skip), *Instant text* and *Text goes on by itself*, which stops
+where there is something to choose. All are off at first, are only for this player, and are kept in `settings.txt` next to `connect.txt`. It also shows what the server allows, and who is here.
 
 ## server.cfg
 
@@ -49,6 +57,11 @@ Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in 
 | `MaxPlayers` | 16 | Up to 64 |
 | `AllowClientSaves` | true | See below |
 | `SharedProgression` | false | What the others get from a chest someone opens. See below |
+| `SharedWorld` | true | Items, enemies and things that break are the same for all. See below |
+| `PvP` | true | Players can hurt each other |
+| `PvPSlowTime` | false | With `PvP`: whether there is flurry rush, and slow time for the bow in the air, while another player is within 60 m |
+
+A server that was there before gets the new settings added to its file with these values.
 
 **Chests**: whoever opens one opens it for everyone, those who join later included.
 
@@ -58,6 +71,20 @@ Needs Python 3.12 and Visual C++; the mod also devkitA64 and BOTW-ModdingSDK in 
 -   **With `AllowClientSaves = true` this goes into the players' own saves.** A chest someone else has emptied stays empty there, also when they play alone later.
 -   The server keeps them in `chests.txt`: chest, what was in it, who opened it. Delete the file (while the server is off) to begin anew; delete a line for one chest.
 -   Others see it when the opener closes the box that tells what was in it. An opened chest is gone when one comes back to that place: the game does that by itself.
+
+-   Two at the same chest: the server says who was first. The other finds it empty.
+
+**`SharedWorld`**:
+
+-   Weapons and items that lie in the world, pots, crates, barrels and ore: once someone has taken or broken one, it is gone for all, also where they haven't been yet.
+-   Enemies: one of the players nearby has them in their game, the others see them there: place, animation, hearts. Who hits one has it from then on. A dead one is dead for all, and leaves
+    its things once, for all.
+-   What a player drops from the inventory, puts down or throws can be taken by anyone, a weapon with the hits it has left. It lies there for 20 minutes.
+-   The server forgets what is gone after 168 minutes, as a blood moon would, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
+-   Not shared: bosses at all, Taluses and Moldugas as they move (their end is), enemies that appear at random at night, animals.
+-   Two who take the same thing within the time of their connection may both get it. For chests that can't happen.
+
+**`PvP`**: a third of the weapon's power, less a third of the armour's, a quarter heart at least; a shield held towards the attacker stops it. Swords, spears and arrows count, bombs and runes don't.
 
 **`AllowClientSaves = true`**: everyone uses the saves of their own game, whatever is in them. The server keeps nothing, and there are no passwords.
 
@@ -74,7 +101,7 @@ The server doesn't check for cheating. An addon can: see `moved`, `saving` and `
 
 ## Addons of the server
 
-A DLL in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other addons'; missing ones are added there with their usual value.
+A DLL (on Linux a `.so`) in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other addons'; missing ones are added there with their usual value.
 `server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, open a chest, and of messages from mods; it can keep someone out, hide a move,
 keep a chest from being shared, turn down a save, write on the screen and send messages to a mod. It runs inside the server: only use ones you trust.
 
@@ -87,6 +114,10 @@ keep a chest from being shared, turn down a save, write on the screen and send m
 -   A chest opened by one opens in front of the other, with its content or without it, also for who joins later or loads an older save.
 -   Joining with and without password; a save made in the game arriving at the server and being loaded from there; the server ending and coming back (0.1.0, not looked at again since).
 -   A new game, begun by both at once, through the opening until Link can walk.
+-   0.3.0: an axe, a spear, pots, a barrel and crates taken or broken by one and gone for the other; Bokoblins at the same place with the same animation in both games, passing from one player
+    to the other, dead for both; a weapon and an ore dropped by one and taken by the other; two opening one chest in the same moment, twice.
+-   0.3.0: blows and arrows of one player hurting the other, a raised shield, no slow time in the air near the other; the console, a talk in Kakariko with instant text, both scenes of a
+    shrine's lift skipped; both in the same shrine.
 
 **How it works**: a player sends their pose, 405 bytes, about 15 times a second, so there is no list of animations that could miss one. That makes about 7 KB a second from each player to
 each other one within 250 m in the same place; the server leaves it out for the others.
@@ -94,10 +125,13 @@ each other one within 250 m in the same place; the server leaves it out for the 
 **Not there yet:**
 
 -   What isn't clothes or one of the three weapons: paraglider, horses, runes, arrows, torches and branches held as weapons, things carried. A gliding player hangs from nothing.
--   The face doesn't move with the player's. Others can't be touched or hit, and enemies don't see them.
--   Enemies, items on the ground, weather, time of day: every game has its own.
+-   The face doesn't move with the player's. Others can't be touched, and enemies only see the player in whose game they are.
+-   Weather, time of day, animals, bosses, and enemies that appear at random: every game has its own.
+-   Bombs and runes don't hurt other players.
+-   Who drops something and then loads an older save has it again, and the others can still take the first.
+-   The opening scene of a new game can't be skipped: the game doesn't treat it as one that can.
 
-**Not tried:** two PCs, the internet, more than two games, shrines, climbing, swimming and gliding, all sets of armour, a real Switch.
+**Not tried:** two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a blood moon, other enemies than Bokoblins, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
 
 ## Names of releases
 

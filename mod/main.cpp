@@ -1,5 +1,5 @@
 // BOTW Multiplayer, the mod: joins a server before the title screen, then shows the other players in the world.
-// Chests are opened for everyone, else everyone keeps their own progress. How it is told apart whose save is used: session_saves.hpp.
+// Everyone keeps their own progress; what lies around, enemies and chests are shared: shared_world.hpp, shared_chests.hpp. How it is told apart whose save is used: session_saves.hpp.
 #include "base/files.hpp"
 #include "base/hook.hpp"
 #include "base/log.hpp"
@@ -9,11 +9,15 @@
 #include "base/thread.hpp"
 #include "botw/world.hpp"
 #include "client/client.hpp"
+#include "comfort.hpp"
+#include "console.hpp"
 #include "dev/remote.hpp"
+#include "fights.hpp"
 #include "join_menu.hpp"
 #include "players.hpp"
 #include "session_saves.hpp"
 #include "shared_chests.hpp"
+#include "shared_world.hpp"
 #include "ui/game_font.hpp"
 #include "version.hpp"
 
@@ -24,6 +28,7 @@ constexpr const char* kFile = "sd:/BOTW Multiplayer/connect.txt";
 
 mp::Client g_Client;
 JoinMenu g_Menu;
+Console g_Console;
 ui::Canvas g_Canvas;
 std::atomic<bool> g_Go{false}, g_Running{false};           // the client's thread
 bool g_AtOnce = false, g_Closed = false;                   // the menu's
@@ -120,7 +125,7 @@ void Join() {
 // The game goes on once it is clear whose saves it uses.
 void Menu() {
     static bool s_Open = false;
-    if (!s_Open) { s_Open = true; ReadChoice(); g_Menu.Open(g_AtOnce); }
+    if (!s_Open) { s_Open = true; ReadChoice(); g_Console.Load(); g_Menu.Open(g_AtOnce); }
     base::pad::HideAll(16);
     const mp::State state = g_Client.Now();
     const bool in = g_Running && state == mp::State::Online, theirs = g_Client.SavesOnServer();
@@ -149,7 +154,11 @@ void OnFrame(base::screen::Size) {
     }
     g_Canvas.Begin(ui::GameFont());
     if (!g_Closed) Menu();
-    if (g_Closed) { players::DrawNames(g_Canvas); DrawLines(g_Canvas); }
+    if (g_Closed) {
+        if (!g_Console.IsOpen()) players::DrawNames(g_Canvas);
+        g_Console.Tick(g_Canvas, g_Client, shared_world::Rules());
+        DrawLines(g_Canvas);
+    }
     base::screen::Draw(g_Canvas.Data(), g_Canvas.Count());
 }
 
@@ -169,6 +178,9 @@ void ModMain() {
     botw::HoldStart([] { return saves::Decided() == saves::kUndecided; });
     players::Start(g_Client);
     shared_chests::Start(g_Client, Show);
+    shared_world::Start(g_Client);
+    fights::Start(g_Client, Show);
+    comfort::Start();
     dev::StartRemote();
     base::Log("%s started, %u hooks set, %u failed", MOD_VERSION, base::HookCount(), base::HooksFailed());
 }

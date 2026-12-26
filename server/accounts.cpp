@@ -1,9 +1,14 @@
 #include "accounts.hpp"
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <vector>
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include <unistd.h>
+#endif
 #include "../shared/protocol.hpp"
 
 namespace mp {
@@ -30,7 +35,11 @@ bool Write(const fs::path& path, const std::string& content) {
 }  // namespace
 
 void Accounts::Random(void* to, size_t size) {
+#ifdef _WIN32
     if (BCryptGenRandom(nullptr, static_cast<PUCHAR>(to), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) abort();
+#else
+    if (getentropy(to, size) != 0) abort();                // at most 256 bytes, far more than a login needs
+#endif
 }
 
 // Small letters, so that "Zelda" and "zelda" are one player. The mark keeps "con" and "nul", which Windows won't have, usable.

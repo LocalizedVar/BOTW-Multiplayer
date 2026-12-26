@@ -1,2 +1,2 @@
 #pragma once
-#define MOD_VERSION "0.2.0"
+#define MOD_VERSION "0.3.0"

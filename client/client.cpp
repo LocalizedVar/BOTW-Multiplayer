@@ -56,12 +56,43 @@ unsigned Client::Others(Other* out, unsigned most) {
 bool Client::SendAddon(const char* channel, const void* data, size_t size) {
     if (m_State != State::Online || size > kMaxFrame - kMaxText - 2) return false;
     Writer m(Kind::Addon);
-    m.Text(channel).Bytes(data, size);
+    return Later(m.Text(channel).Bytes(data, size));
+}
+bool Client::Later(Writer& m) {
+    if (m_State != State::Online || !m.Ok()) return false;
     Lock l(m_Busy);
     if (m_AddonSize + m.Size() > sizeof(m_AddonData)) return false;
     const uint8_t* f = m.Frame();
     for (size_t i = 0; i < m.Size(); ++i) m_AddonData[m_AddonSize++] = f[i];
     return true;
+}
+
+void Client::Gone(const char* thing) {
+    if (!GoodThing(thing)) return;
+    Lock l(m_Busy);
+    if (m_GoneCount < 256) Copy(m_GoneThings[m_GoneCount++], thing);
+}
+bool Client::Claim(const char* chest) { Writer m(Kind::Claim); return GoodChest(chest) && Later(m.Text(chest)); }
+bool Client::Hit(uint32_t mob, uint16_t lost) { Writer m(Kind::Hit); return mob && Later(m.U32(mob).U16(lost)); }
+bool Client::Strike(uint32_t whom, uint16_t quarters, bool down) { Writer m(Kind::Strike); return Later(m.U32(whom).U16(quarters).U8(down)); }
+bool Client::Drop(uint32_t ours, const Thing& thing) { Writer m(Kind::Drop); return GoodLoose(thing.name) && Later(m.U32(ours).One(thing)); }
+bool Client::Taken(uint32_t number) { Writer m(Kind::Taken); return Later(m.U32(number)); }
+bool Client::Mobs(const Mob* mobs, unsigned count) {
+    if (!count || count > kMaxMobs) return false;
+    Writer m(Kind::Mobs);
+    m.U8(static_cast<uint8_t>(count));
+    for (unsigned i = 0; i < count; ++i) {
+        Mob one = mobs[i];
+        if (!names::Plain(one.does, kMaxThing)) one.does[0] = 0;           // else the server would hang up
+        m.One(one);
+    }
+    return Later(m);
+}
+bool Client::NameOf(uint32_t number, char (&out)[kMaxName + 1]) {
+    Lock l(m_Busy);
+    const Other* o = Find(number);
+    if (o) Copy(out, o->player);
+    return o != nullptr;
 }
 
 Other* Client::Find(uint32_t number) {
@@ -168,7 +199,7 @@ bool Client::Work(uint64_t now) {
         if (any) m_PlaceAt = now;
         if ((dressed && !Send(look)) || (any && !Send(here))) return false;
     }
-    if (!SendChests()) return false;
+    if (!SendChests() || !SendGone()) return false;
     size_t addons;
     { Lock l(m_Busy); addons = m_AddonSize; }
     if (addons) {                                          // only this thread takes away, others only add at the end
@@ -192,6 +223,21 @@ bool Client::SendChests() {
         Lock l(m_Busy);                                    // only this thread takes away, others only add at the end
         --m_ChestCount;
         for (unsigned i = 0; i < m_ChestCount; ++i) m_Chests[i] = m_Chests[i + 1];
+    }
+}
+
+bool Client::SendGone() {                                  // as SendChests()
+    for (;;) {
+        Writer m(Kind::Gone);
+        {
+            Lock l(m_Busy);
+            if (!m_GoneCount) return true;
+            m.Text(m_GoneThings[0]);
+        }
+        if (!Send(m)) return false;
+        Lock l(m_Busy);
+        --m_GoneCount;
+        for (unsigned i = 0; i < m_GoneCount; ++i) Copy(m_GoneThings[i], m_GoneThings[i + 1]);
     }
 }
 
@@ -331,6 +377,8 @@ bool Client::Take(Kind kind, Reader fields) {
             if (good && fields.Ok() && GoodChest(chest) && GoodItem(item) && setup.opened) setup.opened(chest, item, text);
             return true;
         }
+        case Kind::Rules: case Kind::Claim: case Kind::Gone: case Kind::Mobs: case Kind::Hit: case Kind::Strike: case Kind::Drop: case Kind::Taken:
+            return !setup.world || TakeWorld(kind, fields);
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);
         case Kind::SaveKept:
             if (m_Uploading) { m_Uploading = false; setup.saves->Done(true); Say("the server has kept the save"); }
@@ -348,6 +396,45 @@ bool Client::Take(Kind kind, Reader fields) {
         }
         default: return true;                              // from a newer server: not for us
     }
+}
+
+bool Client::TakeWorld(Kind kind, Reader& fields) {
+    WorldEvents& to = *setup.world;
+    char name[kMaxChest];
+    if (kind == Kind::Rules) {
+        const uint8_t rules = fields.U8();
+        if (fields.Ok()) to.Rules(rules);
+    } else if (kind == Kind::Claim) {
+        const bool good = fields.Name(name), ours = fields.U8() != 0;
+        if (good && fields.Ok() && GoodChest(name)) to.Claimed(name, ours);
+    } else if (kind == Kind::Gone) {
+        const bool good = fields.Name(name);
+        const uint32_t who = fields.U32();
+        if (good && fields.Ok() && GoodThing(name)) to.Gone(name, who);
+    } else if (kind == Kind::Mobs) {
+        const uint32_t whose = fields.U32();
+        const uint8_t n = fields.U8();
+        Mob all[kMaxMobs];
+        for (uint8_t i = 0; i < n; ++i) if (n > kMaxMobs || !fields.One(all[i])) return true;
+        if (fields.Ok()) to.Mobs(whose, all, n);
+    } else if (kind == Kind::Hit) {
+        const uint32_t who = fields.U32(), mob = fields.U32();
+        const uint16_t lost = fields.U16();
+        if (fields.Ok()) to.Hit(who, mob, lost);
+    } else if (kind == Kind::Strike) {
+        const uint32_t who = fields.U32();
+        const uint16_t quarters = fields.U16();
+        const bool down = fields.U8() != 0;
+        if (fields.Ok()) to.Struck(who, quarters, down);
+    } else if (kind == Kind::Drop) {
+        const uint32_t number = fields.U32(), who = fields.U32(), theirs = fields.U32();
+        Thing t{};
+        if (fields.One(t) && number) to.Dropped(number, who, theirs, t);
+    } else {
+        const uint32_t number = fields.U32(), who = fields.U32();
+        if (fields.Ok()) to.Taken(number, who);
+    }
+    return true;
 }
 
 bool Client::TakeSave(Kind kind, Reader& fields) {

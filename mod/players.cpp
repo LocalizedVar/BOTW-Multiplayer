@@ -41,14 +41,6 @@ float Far(float ax, float ay, float az, const botw::Matrix& b) {   // squared
     return x * x + y * y + z * z;
 }
 
-// In the main field the name is only the area; players see each other across its borders.
-void MapHere(char (&out)[32]) {
-    ui::Str<32> s;
-    s.Add(botw::MapType());
-    if (!ui::Eq(s.s, "MainField")) s.Ch('/').Add(botw::MapName());
-    for (unsigned i = 0; i < 32; ++i) out[i] = s.s[i];
-}
-
 static_assert(botw::kPoseBytes <= mp::kMaxPose && sizeof(mp::Look) == sizeof(botw::Look));
 template <class A, class B> void CopyLook(const A& from, B& to) {
     for (int i = 0; i < 6; ++i) { for (int k = 0; k < 40; ++k) to.clothes[i][k] = from.clothes[i][k]; to.dye[i] = from.dye[i]; }
@@ -169,6 +161,21 @@ void OnFrame() {
 }
 
 }  // namespace
+
+// In the main field the name is only the area; players see each other across its borders.
+void MapHere(char (&out)[32]) {
+    ui::Str<32> s;
+    s.Add(botw::MapType());
+    if (!ui::Eq(s.s, "MainField")) s.Ch('/').Add(botw::MapName());
+    for (unsigned i = 0; i < 32; ++i) out[i] = s.s[i];
+}
+
+unsigned Near(Seen (&out)[16]) {
+    unsigned n = 0;
+    for (const Shown& s : g_Shown) if (s.number && s.wanted) out[n++] = {s.number, s.x, s.y, s.z, s.turn};
+    return n;
+}
+bool SameMap(const mp::Place& place) { char here[32]; MapHere(here); return ui::Eq(here, place.map); }
 
 void Start(mp::Client& client) { g_Client = &client; botw::StartTwins(); botw::OnFrame(OnFrame); }
 

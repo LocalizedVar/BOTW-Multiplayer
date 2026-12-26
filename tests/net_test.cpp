@@ -15,7 +15,16 @@
 #include <map>
 #include <vector>
 
+#ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
+static const char *const kWelcome = "Welcome.dll", *const kBroken = "Broken.dll", *const kCantLoad = "plugin Broken: Windows can't load it";
+#else
+#include <unistd.h>
+static int GetCurrentProcessId() { return getpid(); }
+template <size_t N> static void strcpy_s(char (&to)[N], const char* from) { snprintf(to, N, "%s", from); }
+#define sprintf_s snprintf
+static const char *const kWelcome = "Welcome.so", *const kBroken = "Broken.so", *const kCantLoad = "plugin Broken: Linux can't load it";
+#endif
 using namespace mp;
 namespace net = mp::network;
 
@@ -48,7 +57,7 @@ struct Running {                                           // a server on its ow
     bool Said(const char* what) { std::lock_guard g(lock); return log.find(what) != std::string::npos; }
 };
 
-struct Playing {                                           // a client on its own thread
+struct Playing final : WorldEvents {                       // a client on its own thread
     static inline thread_local Playing* s_Me = nullptr;
     Client client;
     std::mutex lock; std::string shown, addon, chests;
@@ -61,6 +70,7 @@ struct Playing {                                           // a client on its ow
         client.setup.show = [](const char* t) { std::lock_guard g(s_Me->lock); s_Me->shown += std::string(t) + "\n"; };
         client.setup.addon = [](const char* c, const uint8_t* d, size_t n) { std::lock_guard g(s_Me->lock); s_Me->addon += c + std::string(":") + std::string(reinterpret_cast<const char*>(d), n); };
         client.setup.opened = [](const char* c, const char* i, const char* who) { std::lock_guard g(s_Me->lock); s_Me->chests += std::string(c) + "=" + i + "/" + who + ";"; };
+        client.setup.world = this;
         client.setup.port = port;
         strcpy_s(client.setup.project, "Test 1");
         strcpy_s(client.setup.player, name);
@@ -68,6 +78,19 @@ struct Playing {                                           // a client on its ow
         thread = std::thread([this] { s_Me = this; client.Run(); });
     }
     ~Playing() { client.Stop(); thread.join(); }
+
+    std::string world;                                     // what others did, one after the other
+    bool Heard(const char* what) { std::lock_guard g(lock); return world.find(what) != std::string::npos; }
+    int Times(const char* what) { std::lock_guard g(lock); int n = 0; for (size_t at = 0; (at = world.find(what, at)) != std::string::npos; ++at) ++n; return n; }
+    template <class... A> void Note(const char* format, A... a) { char t[200]; snprintf(t, sizeof(t), format, a...); std::lock_guard g(lock); world += t; }
+    void Rules(uint8_t r) override { Note("rules %d;", r); }
+    void Claimed(const char* chest, bool ours) override { Note("claim %s %d;", chest, ours); }
+    void Gone(const char* thing, uint32_t who) override { Note("gone %s %u;", thing, who); }
+    void Mobs(uint32_t whose, const Mob* m, unsigned n) override { for (unsigned i = 0; i < n; ++i) Note("mob %u of %u at %.0f life %d %s;", m[i].number, whose, m[i].x, m[i].life, m[i].does); }
+    void Hit(uint32_t who, uint32_t mob, uint16_t lost) override { Note("hit %u by %u -%d;", mob, who, lost); }
+    void Struck(uint32_t who, uint16_t quarters, bool down) override { Note("struck by %u -%d %d;", who, quarters, down); }
+    void Dropped(uint32_t number, uint32_t who, uint32_t theirs, const Thing& t) override { Note("drop %u of %u/%u %s %.0f %u;", number, who, theirs, t.name, t.at.x, t.life); if (t.power) Note("power %u %u;", t.power, t.powerBy); }
+    void Taken(uint32_t number, uint32_t who) override { Note("taken %u by %u;", number, who); }
 };
 
 template <class F> static bool Until(F f, int ms = 5000) {
@@ -261,6 +284,119 @@ static void Chests(const std::filesystem::path& home) {
     }
 }
 
+// ---- the world and fights --------------------------------------------------
+
+static Thing Lying(const char* name, float x, uint32_t life = 0) { Thing t{}; t.at = At("MainField", x); strcpy_s(t.name, name); t.life = life; return t; }
+static bool Refused(uint16_t p, Writer& w) { return Gone(Raw(p, Hello(kProtocol) + std::string(reinterpret_cast<const char*>(w.Frame()), w.Size()))); }
+
+static void Things() {
+    bool good = true, none = true;
+    for (const char* n : {"MainField_Weapon_Lsword_032_3793099266", "MainField_Barrel_3864248122", "MainField_Kibako_Contain_01_12", "MainField_Enemy_Bokoblin_Junior_904172580", "CDungeon_Enemy_Guardian_Mini_Junior_1", "MainField_Item_Fruit_A_7", "MainField_Pot_9"}) good = good && GoodThing(n);
+    for (const char* n : {"", "MainField", "MainField_1", "Weapon_Sword_001", "MainField_TBox_Field_Stone_11", "MainField_Enemy_SiteBoss_Bow_Castle_5", "MainField_Enemy_GanonBeast_5", "IsGet_Obj_1", "MainField_Npc_King_4", "MainField_Weapon_Sword_070_5", "MainField_Barrel_12345678901", "MainField_Bar rel_1"}) none = none && !GoodThing(n);
+    Check(good && none, "names of things that can be gone for all, and of what can't");
+    Check(GoodLoose("Item_Fruit_A") && GoodLoose("Weapon_Shield_025") && !GoodLoose("Weapon_Lsheath_033") && !GoodLoose("Weapon_Quiver_001") && !GoodLoose("Item_Conductor") && !GoodLoose("Enemy_Bokoblin_Junior") && !GoodLoose(""), "names of things that can lie around");
+    const char *axe = "MainField_Weapon_Lsword_032_3793099266", *barrel = "MainField_Barrel_3864248122", *chest = "MainField_TBox_Field_Stone_11";
+    Running s;
+    const uint16_t p = s.server->Port();
+    Playing a(p, "Zelda"), b(p, "Sidon");
+    Until([&] { return a.Heard("rules") && b.Heard("rules"); });
+    Check(a.Heard("rules 5;"), "the rules are told");
+    a.client.Gone(axe); a.client.Gone("IsGet_Obj_1");
+    Check(Until([&] { return b.Heard(axe); }) && !a.Heard("gone"), "what one takes is gone for the others");
+    b.client.Gone(barrel);
+    Check(Until([&] { return a.Heard(barrel); }), "and what one breaks");
+    a.client.Claim(chest);
+    Until([&] { return a.Heard("claim"); });
+    b.client.Claim(chest);
+    Check(Until([&] { return a.Heard("Stone_11 1;") && b.Heard("Stone_11 0;"); }), "only the first to open a chest gets what is in it");
+    a.client.Opened(chest, "Item_Ore_E");
+    Until([&] { return b.Got("Stone_11"); });
+    a.client.Claim(chest);
+    Check(Until([&] { return a.Times("Stone_11 1;") == 2; }), "who has opened it may do so again, with an older save");
+    const uint32_t zelda = a.client.Number(), sidon = b.client.Number();
+    char text[100];
+    Thing sword = Lying("Weapon_Sword_001", 5, 1200);
+    sword.power = 1; sword.powerBy = 9;
+    b.client.Drop(77, sword);
+    b.client.Drop(77, sword);                              // told twice
+    sprintf_s(text, sizeof(text), "drop 1 of %u/77 Weapon_Sword_001 5 1200;", sidon);
+    Check(Until([&] { return a.Heard(text) && b.Heard(text); }), "what one drops lies there for all, and they learn its number, too");
+    Check(Until([&] { return a.Heard("power 1 9;"); }), "with what is special about it");
+    b.client.Drop(78, Lying("Item_Fruit_A", 6));
+    Check(Until([&] { return a.Heard("drop 2 of"); }) && a.Times("Weapon_Sword_001 5") == 1, "told twice, it is still one");
+    a.client.Taken(1);
+    sprintf_s(text, sizeof(text), "taken 1 by %u;", zelda);
+    Until([&] { return b.Heard(text); });
+    b.client.Taken(1);
+    net::Sleep(150);
+    Check(b.Times("taken 1") == 1 && a.Times("taken 1") == 1, "it can be taken once");
+    {
+        Playing c(p, "Impa");
+        Check(Until([&] { return c.Heard("drop 2"); }) && c.Heard("gone MainField_Weapon_Lsword_032_3793099266 0;") && c.Heard(barrel) && !c.Heard("drop 1"), "who comes later hears of what is gone and what lies around");
+    }
+    Writer tag(Kind::Gone), ganon(Kind::Drop), cut(Kind::Mobs), many(Kind::Mobs);
+    tag.Text("MainField_LinkTagAnd_5");
+    ganon.U32(1).One(Lying("Enemy_Ganon", 1));
+    cut.U8(2).One(Mob{1, 1, 2, 3, 0, 5, 0, "Wait"});
+    many.U8(255);
+    Check(Refused(p, tag) && Refused(p, ganon) && Refused(p, cut) && Refused(p, many), "other flags, other actors and broken lists: sent away");
+    {
+        ServerSetup own;
+        own.port = 0; own.sharedWorld = false; own.pvp = false;
+        Running o(own);
+        Playing c(o.server->Port(), "Zelda"), d(o.server->Port(), "Sidon");
+        Until([&] { return c.Heard("rules") && d.Heard("rules"); });
+        c.client.At(At("MainField", 1)); d.client.At(At("MainField", 2));
+        Until([&] { return See(c.client, "Sidon").placed && See(d.client, "Zelda").placed; });
+        c.client.Gone(axe); c.client.Drop(1, Lying("Item_Fruit_A", 1)); c.client.Hit(5, 3); c.client.Strike(d.client.Number(), 4, false);
+        c.client.Claim(chest);
+        Until([&] { return c.Heard("claim"); });
+        net::Sleep(100);
+        Check(c.Heard("rules 0;") && !d.Heard("gone") && !d.Heard("drop") && !d.Heard("hit") && !d.Heard("struck"), "without SharedWorld and PvP nothing of it reaches the others");
+    }
+}
+
+static void Fights() {
+    Running s;
+    const uint16_t p = s.server->Port();
+    Playing a(p, "Zelda"), b(p, "Sidon"), far(p, "Impa");
+    Until([&] { return a.Heard("rules") && b.Heard("rules") && far.Heard("rules"); });
+    a.client.At(At("MainField", 0)); b.client.At(At("MainField", 20)); far.client.At(At("MainField", 2000));
+    Until([&] { return See(b.client, "Zelda").placed && See(a.client, "Sidon").placed && See(a.client, "Impa").placed; });
+    const uint32_t zelda = a.client.Number(), sidon = b.client.Number();
+    const auto tell = [](Playing& who, float x, uint16_t life, uint8_t mine, const char* does = "Run") { Mob m{42, x, 1, 2, 0.5f, life, mine, ""}; strcpy_s(m.does, does); who.client.Mobs(&m, 1); };
+    char hers[100], his[100];
+    tell(a, 7, 13, 0);
+    sprintf_s(hers, sizeof(hers), "mob 42 of %u at 7 life 13 Run;", zelda);
+    Check(Until([&] { return b.Heard(hers); }), "an enemy moves for others as in the game of who has it");
+    tell(b, 8, 13, 0);
+    net::Sleep(150);
+    Check(!a.Heard("mob"), "nobody else moves it");
+    tell(b, 9, 13, 1, "Has space");
+    sprintf_s(his, sizeof(his), "mob 42 of %u at 9 life 13 ;", sidon);
+    Check(Until([&] { return a.Heard(his); }) && b.client.Now() == State::Online, "until someone nearer asks for it");
+    a.client.Hit(42, 5);
+    sprintf_s(hers, sizeof(hers), "hit 42 by %u -5;", zelda);
+    Until([&] { return b.Heard(hers); });
+    tell(b, 10, 13, 1);
+    tell(a, 11, 8, 0);
+    Check(Until([&] { return b.Heard("at 11 life 8"); }) && !a.Heard("at 10"), "who hits it has it, and keeps it for a while");
+    Until([&] { tell(b, 12, 8, 0); net::Sleep(90); return a.Heard("at 12"); });
+    Check(a.Heard("at 12"), "an enemy nobody talks about any more is free again");
+    Check(!far.Heard("mob") && !far.Heard("hit"), "nobody hears of enemies far away");
+    b.client.Strike(zelda, 6, true);
+    sprintf_s(his, sizeof(his), "struck by %u -6 1;", sidon);
+    Check(Until([&] { return a.Heard(his); }) && !far.Heard("struck"), "a player is hurt, and only that one is told");
+    net::Sleep(200);
+    b.client.Strike(zelda, 60000, false);
+    Check(Until([&] { return a.Times("struck") == 2; }) && a.Heard("-120 0;"), "not harder than anyone can hit");
+    net::Sleep(200);
+    for (int i = 0; i < 50; ++i) b.client.Strike(zelda, 1, false);
+    far.client.Strike(zelda, 1, false); a.client.Strike(zelda, 1, false); a.client.Strike(999, 1, false);
+    net::Sleep(200);
+    Check(a.Times("struck") <= 4 && s.players == 3, "nor faster, nor from far away");
+}
+
 // ---- logins and saves ------------------------------------------------------
 
 struct Store final : SaveStore {
@@ -392,12 +528,12 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
     }
     {
         std::filesystem::create_directories(home / "plugins" / "Welcome");
-        std::filesystem::copy_file(std::filesystem::path(plugins) / "Welcome.dll", home / "plugins" / "Welcome.dll");
-        std::ofstream(home / "plugins" / "Broken.dll") << "no program";
+        std::filesystem::copy_file(std::filesystem::path(plugins) / kWelcome, home / "plugins" / kWelcome);
+        std::ofstream(home / "plugins" / kBroken) << "no program";
         std::ofstream(home / "plugins" / "Welcome" / "config.cfg") << "Greeting = Hey {player}, listen!\n";
         const std::string folder = (home / "plugins").string();
         Running s(ServerSetup{.port = 0}, folder.c_str());
-        Check(s.Said("plugin Welcome 1.0") && s.Said("plugin Broken: Windows can't load it"), "a plugin is loaded, a broken one is reported");
+        Check(s.Said("plugin Welcome 1.0") && s.Said(kCantLoad), "a plugin is loaded, a broken one is reported");
         Playing a(s.server->Port(), "Navi");
         Check(Until([&] { return a.Shown("Hey Navi, listen!"); }), "it uses its own settings");
         { Playing b(s.server->Port(), "Tatl"); Check(Until([&] { return a.Shown("Tatl has joined"); }) && !b.Shown("Tatl has joined"), "it tells the others who came"); }
@@ -491,6 +627,8 @@ int main(int argc, char** argv) {                          // net_test <part> <f
     else if (part == "world") World();
     else if (part == "links") Links();
     else if (part == "chests") Chests(home);
+    else if (part == "things") Things();
+    else if (part == "fights") Fights();
     else if (part == "saves") Saves(home);
     else if (part == "addons") Addons(home, argv[2]);
     else return 2;

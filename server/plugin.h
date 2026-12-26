@@ -1,7 +1,7 @@
 #pragma once
-/* A server plugin: a DLL in the folder "plugins". This file is all it needs.
+/* A server plugin: a DLL in the folder "plugins", on Linux a .so. This file is all it needs.
  *
- *   plugins/Welcome.dll           the plugin
+ *   plugins/Welcome.dll           the plugin (Linux: Welcome.so)
  *   plugins/Welcome/config.cfg    its own settings, made by itself: see `setting`
  *
  * It exports one function:
@@ -19,10 +19,15 @@
 #include <stdint.h>
 
 #define MP_PLUGIN_API 2                                     /* 2: `opened` */
-#ifdef __cplusplus
-#define MP_PLUGIN extern "C" __declspec(dllexport)
+#ifdef _WIN32
+#define MP_PLUGIN_VISIBLE __declspec(dllexport)
 #else
-#define MP_PLUGIN __declspec(dllexport)
+#define MP_PLUGIN_VISIBLE __attribute__((visibility("default")))
+#endif
+#ifdef __cplusplus
+#define MP_PLUGIN extern "C" MP_PLUGIN_VISIBLE
+#else
+#define MP_PLUGIN MP_PLUGIN_VISIBLE
 #endif
 
 typedef struct MpPlace { char map[32]; float x, y, z, turn; uint8_t motion; } MpPlace;

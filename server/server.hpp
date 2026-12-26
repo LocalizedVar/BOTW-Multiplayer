@@ -22,6 +22,8 @@ struct ServerSetup {
     bool allowClientSaves = true;                          // false: a password, and the server keeps the saves
     std::filesystem::path players = "players";             // where; only used without allowClientSaves
     bool sharedProgression = false;                        // true: who has a chest opened for them also gets what was in it
+    bool sharedWorld = true;                               // what one player takes from the ground, breaks or kills is gone for all
+    bool pvp = true, pvpSlowTime = false;                  // players can hurt each other; with flurry rush and slow time while aiming
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
     unsigned helloMs = 10000, silenceMs = 30000;           // time to get in, and to say anything afterwards
     std::function<void(const std::string&)> say = [](const std::string&) {};
@@ -66,6 +68,15 @@ private:
     bool TakeHello(Peer& p, Kind kind, Reader& fields);
     bool TakeLogin(Peer& p, Kind kind, Reader& fields);
     bool TakeChest(Peer& p, Reader& fields);
+    bool TakeClaim(Peer& p, Reader& fields);
+    bool TakeGone(Peer& p, Reader& fields);
+    bool TakeMobs(Peer& p, Reader& fields);
+    bool TakeHit(Peer& p, Reader& fields);
+    bool TakeStrike(Peer& p, Reader& fields);
+    bool TakeDrop(Peer& p, Reader& fields);
+    bool TakeTaken(Peer& p, Reader& fields);
+    void SendNear(const Peer& p, Writer& message);         // to the others who can see it
+    void Forget();                                         // what is too old
     void ReadChests();
     bool Shares(const std::string& item) const;
     void SendChest(Peer& p, const std::string& chest);
@@ -89,6 +100,15 @@ private:
     struct Wrong { int times = 0; uint64_t last = 0; };
     struct Chest { std::string item, who; };
     std::map<std::string, Chest> m_Chests;                 // opened ones, and by whom first
+    struct Claimed { uint32_t who; uint64_t since; };
+    std::map<std::string, Claimed> m_Claims;               // chests that are being opened
+    std::map<std::string, uint64_t> m_Gone;                // things of the map, and when
+    struct Owner { uint32_t who; uint64_t heard, hit; };
+    std::map<uint32_t, Owner> m_Mobs;                      // whose game moves an enemy
+    struct Loose { uint32_t who, theirs; Thing thing; uint64_t since; };
+    std::map<uint32_t, Loose> m_Loose;
+    uint32_t m_NextLoose = 1;
+    uint64_t m_Forgot = 0;
     std::map<std::string, Wrong> m_Wrong;                  // passwords, by address
 };
 

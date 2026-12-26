@@ -13,6 +13,11 @@ bool GoodAddress(const char* s) {                          // four numbers with 
         if (*s++ != '.') return false;
     }
 }
+void DropSpaces(Str<64>& t) {                              // they can't be seen, and Y types one
+    const Str<64> all = t;
+    t.Clear();
+    for (unsigned i = 0; i < all.n; ++i) if (all.s[i] > ' ') t.Ch(all.s[i]);
+}
 bool GoodPort(const char* s) {
     unsigned v = 0, n = 0;
     for (; *s >= '0' && *s <= '9' && n < 6; ++s, ++n) v = v * 10 + static_cast<unsigned>(*s - '0');
@@ -35,13 +40,22 @@ JoinMenu::Wish JoinMenu::Form(const Pad& p, bool busy) {
         const char* titles[] = {"Server address", "Port", "Your name on servers"};
         const Str<64>* values[] = {&choice.address, &choice.port, &choice.player};
         const unsigned most[] = {15, 5, mp::kMaxName};
-        OpenKeys(titles[row], values[row]->s, most[row], false, row == kName ? 1 : 0);
+        // "This PC" isn't kept in the field: a new address would be typed behind it.
+        const bool afresh = row == kServer && Eq(choice.address.s, "127.0.0.1");
+        OpenKeys(titles[row], afresh ? "" : values[row]->s, most[row], false, row == kName ? 1 : 0);
         m_Page = kField;
         return Wish::None;
     }
     if (row == kAlone) return Wish::Alone;
     if (busy) { Note("Still hanging up, one moment"); return Wish::None; }
-    if (!GoodAddress(choice.address.s)) { Note("The address has to look like 192.168.0.10", true); return Wish::None; }
+    m_Why.Clear();
+    DropSpaces(choice.address);
+    DropSpaces(choice.port);
+    if (!GoodAddress(choice.address.s)) {
+        m_Why.Clear().Add("\"").Add(choice.address.s).Add("\" is no IP address. It is four numbers up to 255 with dots, such as 192.168.0.10");
+        Note("Please correct the address", true);
+        return Wish::None;
+    }
     if (!GoodPort(choice.port.s)) { Note("The port is a number from 1 to 65535", true); return Wish::None; }
     if (!mp::GoodName(choice.player.s)) { Note("Names: letters, digits, _ and -", true); return Wish::None; }
     m_Page = kWaiting;
@@ -61,7 +75,7 @@ JoinMenu::Wish JoinMenu::Tick(const Pad& held, mp::State state, bool busy, bool 
         case kField: {
             const KeyResult r = TickKeys(p);
             if (r == KeyResult::Typing) return Wish::None;
-            if (r == KeyResult::Done) (m_Row == kServer ? choice.address : m_Row == kPort ? choice.port : choice.player) = m_Field;
+            if (r == KeyResult::Done && m_Field.n) (m_Row == kServer ? choice.address : m_Row == kPort ? choice.port : choice.player) = m_Field;
             m_Page = kForm;
             return Wish::None;
         }

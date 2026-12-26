@@ -1,0 +1,22 @@
+[Unit]
+Description=BOTW-Multiplayer server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=botw
+Group=botw
+ExecStart=/opt/botw-server/BOTW-Multiplayer-Server
+Restart=on-failure
+RestartSec=5
+# Only its own folder can be written, and only its own user can read what it writes there.
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/opt/botw-server
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,5 @@
 #pragma once
-// Loads the DLLs of the folder "plugins" and passes on what happens. See plugin.h.
+// Loads the DLLs (on Linux the .so files) of the folder "plugins" and passes on what happens. See plugin.h.
 #include <filesystem>
 #include <memory>
 #include <vector>

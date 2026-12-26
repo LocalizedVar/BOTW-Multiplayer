@@ -1,35 +1,54 @@
-// BOTW-Multiplayer-Server.exe. All its files are next to it: server.cfg, plugins/, players/, chests.txt.
+// BOTW-Multiplayer-Server, for Windows and Linux. All its files are next to it: server.cfg, plugins/, players/, chests.txt.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <csignal>
+#endif
 #include "config.hpp"
 #include "plugins.hpp"
 #include "server.hpp"
 
 static std::atomic<bool> g_Stop{false}, g_Stopped{false};
 
+#ifdef _WIN32
 static BOOL WINAPI OnEnd(DWORD) {                          // Ctrl+C, or the window is closed: Windows waits until this returns
     g_Stop = true;
     for (int i = 0; i < 40 && !g_Stopped; ++i) Sleep(100);
     return TRUE;
 }
+static void EndWhenAsked() { SetConsoleCtrlHandler(OnEnd, TRUE); }
+static tm Local(time_t t) { tm l{}; localtime_s(&l, &t); return l; }
+#else
+static void OnEnd(int) { g_Stop = true; }
+static void EndWhenAsked() { for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, OnEnd); }     // Ctrl+C, systemd, the terminal is closed
+static tm Local(time_t t) { tm l{}; localtime_r(&t, &l); return l; }
+#endif
 
 static void Say(const std::string& line) {
-    const time_t t = time(nullptr);
-    tm local{};
-    localtime_s(&local, &t);
+    const tm local = Local(time(nullptr));
     printf("%02d:%02d:%02d  %s\n", local.tm_hour, local.tm_min, local.tm_sec, line.c_str());
     fflush(stdout);
 }
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
     if (argc > 2) { puts("BOTW-Multiplayer-Server [folder]\n  The folder with server.cfg, plugins and players. Without it: where this program is."); return 1; }
+#ifdef _WIN32
     wchar_t self[32768];
     GetModuleFileNameW(nullptr, self, 32768);
-    const std::filesystem::path home = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(self).parent_path();
     SetConsoleOutputCP(CP_UTF8);
+#else
+    std::error_code e;
+    const std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", e);
+#endif
+    const std::filesystem::path home = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(self).parent_path();
 
     mp::Config config(home / "server.cfg");
     mp::ServerSetup setup;
@@ -47,6 +66,15 @@ int wmain(int argc, wchar_t** argv) {
         "true:  the others also get what was in it.\n"
         "false: only the player who opened it does. For the others the chest is empty.\n"
         "The opened ones are kept in chests.txt. Without that file the server starts with none.");
+    setup.sharedWorld = config.Yes("SharedWorld", true,
+        "true:  what one player picks up, breaks or kills is gone for everyone, enemies move and are hurt the same for all,\n"
+        "       and what is dropped can be picked up by others.\n"
+        "false: everyone has their own. Chests are shared either way.");
+    setup.pvp = config.Yes("PvP", true, "true: players can hurt each other.");
+    setup.pvpSlowTime = config.Yes("PvPSlowTime", false,
+        "With PvP, while another player is near:\n"
+        "true:  flurry rush and slow time while aiming a bow in the air work as usual, for the one who does it.\n"
+        "false: they don't.");
     setup.players = home / "players";
     setup.chests = home / "chests.txt";
     for (const std::string& line : config.Complaints()) Say("server.cfg: " + line);
@@ -54,11 +82,11 @@ int wmain(int argc, wchar_t** argv) {
     mp::Server server(setup);
     std::string why;
     if (!server.Start(why)) { Say("Can't start: " + why); return 1; }
-    SetConsoleCtrlHandler(OnEnd, TRUE);
+    EndWhenAsked();
     {
         mp::Plugins plugins(server, home / "plugins", Say);
         plugins.Load();
-        Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Saves: " + (setup.allowClientSaves ? "the players' own" : "kept here") + ". Chests: " + (setup.sharedProgression ? "everyone gets what is in them" : "one gets what is in them") + ". Ctrl+C ends it.");
+        Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Saves: " + (setup.allowClientSaves ? "the players' own" : "kept here") + ". Chests: " + (setup.sharedProgression ? "everyone gets what is in them" : "one gets what is in them") + ". World: " + (setup.sharedWorld ? "shared" : "everyone's own") + ". PvP: " + (setup.pvp ? "on" : "off") + ". Ctrl+C ends it.");
         auto last = std::chrono::steady_clock::now();
         while (!g_Stop) {
             server.Step(50);

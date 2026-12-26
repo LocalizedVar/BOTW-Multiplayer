@@ -1,20 +1,29 @@
-"""python -I build.py [server] [mod] [dev]     without a name: server and mod
+"""python -I build.py [server] [linux] [mod] [dev]     without a name: server and mod
 
 server  build/server/BOTW-Multiplayer-Server.exe (Visual C++)
+linux   build/BOTW-Multiplayer-Server-linux-x86_64.tar.gz and -arm64.tar.gz, made on any PC with zig: $ZIG, or in the PATH, or fetched by uv.
+        Also build/linux/<machine>/tests, for tests/run.py on such a machine
 mod     build/mod/exefs, for the game (devkitA64 and the ModdingSDK: next to this folder, or where $BOTW_MODDING_SDK says)
 dev     build/dev/exefs, the same with the remote control for tests. Never give it to anyone
 """
 import glob
+import io
 import os
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ.get('BOTW_MODDING_SDK', os.path.join(HERE, '..', 'BOTW-ModdingSDK'))
 
 
 SERVER = ['server/server.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
+TESTS = ['tests/net_test.cpp', 'client/client.cpp', 'client/network_pc.cpp', *SERVER]
+LINUX = {'x86_64': 'x86_64-linux-gnu.2.28', 'arm64': 'aarch64-linux-gnu.2.28'}     # runs with this glibc and later: Debian 10, Ubuntu 20.04, RHEL 8
+ZIG_VERSION = '0.17.1'
 
 
 def visual_c(sources, exe, more=''):
@@ -42,6 +51,54 @@ def plugin(name, folder):
     return visual_c([f'server/plugins_src/{name}/{name}.cpp'], os.path.join(folder, name + '.dll'), '/LD')
 
 
+def zig():
+    found = os.environ.get('ZIG') or shutil.which('zig')
+    if found:
+        return [found]
+    if not shutil.which('uv'):
+        sys.exit('no zig found, and no uv to fetch it')
+    return ['uv', 'run', '--no-project', '--with', f'ziglang=={ZIG_VERSION}', 'python', '-m', 'ziglang']
+
+
+def linux_c(machine, sources, out, *more):
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    r = subprocess.run([*zig(), 'c++', '-target', LINUX[machine], '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-fvisibility=hidden', '-s', '-pthread',
+                        *(os.path.join(HERE, s) for s in sources), '-o', out, '-ldl', *more], capture_output=True, text=True)
+    if r.returncode:
+        print(r.stdout + r.stderr)
+    return r.returncode == 0
+
+
+def linux():
+    jobs = []
+    with ThreadPoolExecutor(3) as ex:
+        for machine in LINUX:
+            at = os.path.join(HERE, 'build', 'linux', machine)
+            jobs += [ex.submit(linux_c, machine, ['server/main.cpp', *SERVER], os.path.join(at, 'BOTW-Multiplayer-Server')),
+                     ex.submit(linux_c, machine, TESTS, os.path.join(at, 'tests', 'net_test'), '-Wno-missing-designated-field-initializers', '-Wno-unused-private-field'),
+                     ex.submit(linux_c, machine, ['server/plugins_src/Welcome/Welcome.cpp'], os.path.join(at, 'tests', 'plugins', 'Welcome.so'), '-shared', '-fPIC')]
+    if not all(j.result() for j in jobs):
+        return False
+    for machine in LINUX:
+        package(machine)
+    return True
+
+
+def package(machine):                                      # the marks "may be run" are set here: a copy from Windows has none
+    at = os.path.join(HERE, 'build', 'linux', machine)
+    with tarfile.open(os.path.join(HERE, 'build', f'BOTW-Multiplayer-Server-linux-{machine}.tar.gz'), 'w:gz') as tar:
+        for name, source, mode in [('BOTW-Multiplayer-Server', os.path.join(at, 'BOTW-Multiplayer-Server'), 0o755),
+                                   ('plugins/Welcome.so', os.path.join(at, 'tests', 'plugins', 'Welcome.so'), 0o644),
+                                   ('botw-server.service', os.path.join(HERE, 'server', 'linux', 'botw-server.service'), 0o644)]:
+            with open(source, 'rb') as f:
+                data = f.read()
+            if name.endswith('.service'):
+                data = data.replace(b'\r\n', b'\n')
+            info = tarfile.TarInfo('botw-server/' + name)
+            info.size, info.mode, info.mtime = len(data), mode, int(os.path.getmtime(source))
+            tar.addfile(info, io.BytesIO(data))
+
+
 def mod(folder='mod', defines=()):
     sys.path.insert(0, os.path.join(SDK, 'build_tools'))
     import sdk
@@ -53,7 +110,7 @@ def dev():
 
 
 if __name__ == '__main__':
-    parts = {'server': server, 'mod': mod, 'dev': dev}
+    parts = {'server': server, 'linux': linux, 'mod': mod, 'dev': dev}
     for name in sys.argv[1:] or ['server', 'mod']:
         ok = parts[name]() if name in parts else sys.exit(__doc__)
         print(name, 'built' if ok else 'FAILED')

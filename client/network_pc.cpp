@@ -1,33 +1,31 @@
-// The same on a Windows PC, for the tests: they run the client the game runs.
-#if _WIN32
+// The same on a PC, Windows or Linux, for the tests: they run the client the game runs.
+#if _WIN32 || __linux__
 #include "network.hpp"
 #include <chrono>
 #include <random>
 #include <thread>
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#include "../shared/sockets.hpp"
 
 namespace mp::network {
 
-bool Start() { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d) == 0; }
+bool Start() { return sockets::Begin(); }
 
 int Open(const char* address, uint16_t port) {
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(port);
     if (inet_pton(AF_INET, address, &to.sin_addr) != 1) return -1;
-    const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) return -1;
-    if (connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 0) { closesocket(s); return -1; }
-    const BOOL yes = 1;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&yes), sizeof(yes));
+    const sockets::Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == sockets::kNone) return -1;
+    if (connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 0) { sockets::Close(s); return -1; }
+    sockets::AtOnce(s);
     return static_cast<int>(s);
 }
 
 bool Send(int s, const void* data, size_t size) {
     const char* p = static_cast<const char*>(data);
     while (size) {
-        const int n = send(s, p, static_cast<int>(size), 0);
+        const int n = sockets::Send(static_cast<sockets::Socket>(s), p, size);
         if (n <= 0) return false;
         p += n;
         size -= static_cast<size_t>(n);
@@ -36,16 +34,16 @@ bool Send(int s, const void* data, size_t size) {
 }
 
 int Receive(int s, void* to, size_t most, unsigned waitMs) {
-    WSAPOLLFD one{static_cast<SOCKET>(s), POLLIN, 0};
-    const int ready = WSAPoll(&one, 1, static_cast<int>(waitMs));
+    sockets::Watched one{static_cast<sockets::Socket>(s), POLLIN, 0};
+    const int ready = sockets::Wait(&one, 1, static_cast<int>(waitMs));
     if (ready == 0) return 0;
     if (ready < 0) return -1;
-    const int n = recv(s, static_cast<char*>(to), static_cast<int>(most), 0);
+    const int n = sockets::Receive(static_cast<sockets::Socket>(s), to, most);
     return n > 0 ? n : -1;
 }
 
-void Close(int s) { closesocket(s); }
-int LastError() { return WSAGetLastError(); }
+void Close(int s) { sockets::Close(static_cast<sockets::Socket>(s)); }
+int LastError() { return sockets::Error(); }
 uint64_t Milliseconds() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());

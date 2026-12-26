@@ -40,6 +40,21 @@ protected:
     ~SaveStore() = default;
 };
 
+// What others do to the world. All of it is called on the client's thread; the names are checked, but whether such a thing is here isn't.
+class WorldEvents {
+public:
+    virtual void Rules(uint8_t rules) = 0;                 // see enum Rule. First of all after each time it has joined: what lies around is told anew
+    virtual void Claimed(const char* chest, bool ours) = 0;
+    virtual void Gone(const char* thing, uint32_t who) = 0;
+    virtual void Mobs(uint32_t whose, const Mob* mobs, unsigned count) = 0;
+    virtual void Hit(uint32_t who, uint32_t mob, uint16_t lost) = 0;
+    virtual void Struck(uint32_t who, uint16_t quarters, bool down) = 0;
+    virtual void Dropped(uint32_t number, uint32_t who, uint32_t theirs, const Thing& thing) = 0;     // also our own
+    virtual void Taken(uint32_t number, uint32_t who) = 0; // also by us
+protected:
+    ~WorldEvents() = default;
+};
+
 // For a few lines at a time. Whoever waits really has to sleep: the game's thread goes before ours, so with Sleep(0) it would
 // never let ours run on to give the lock back, and the game would stand still for good (24 Dec 2026).
 class Lock {
@@ -63,6 +78,7 @@ public:
         void (*show)(const char* text) = nullptr;          // for the player
         void (*addon)(const char* channel, const uint8_t* data, size_t size) = nullptr;
         void (*opened)(const char* chest, const char* item, const char* who) = nullptr;     // by another player; see Kind::Opened. May come again
+        WorldEvents* world = nullptr;
         unsigned pingMs = 5000, silenceMs = 15000;         // no word from the server for that long: gone
         unsigned firstRetryMs = 1000, lastRetryMs = 15000;
         unsigned placeMs = 66;                             // how often the others are told where we are
@@ -87,6 +103,15 @@ public:
     void Wears(const Look& look);                          // only when it has changed. Names nobody else could show are left out
     void Opened(const char* chest, const char* item);      // is told as soon as there is a server, up to 64 of them
     unsigned Others(Other* out, unsigned most);
+    bool NameOf(uint32_t number, char (&out)[kMaxName + 1]);               // of another player
+    void Gone(const char* thing);                          // is told as soon as there is a server, up to 256 of them
+    // These are for now or never: false when offline, or too much at once.
+    bool Claim(const char* chest);
+    bool Mobs(const Mob* mobs, unsigned count);            // at most kMaxMobs
+    bool Hit(uint32_t mob, uint16_t lost);
+    bool Strike(uint32_t whom, uint16_t quarters, bool down);
+    bool Drop(uint32_t ours, const Thing& thing);
+    bool Taken(uint32_t number);
     bool SendAddon(const char* channel, const void* data, size_t size);    // false: offline, or too much at once
 
 private:
@@ -99,6 +124,9 @@ private:
     bool Send(Writer& message);
     bool Work(uint64_t now);                               // what has to be said by itself
     bool SendChests();
+    bool SendGone();
+    bool Later(Writer& message);
+    bool TakeWorld(Kind kind, Reader& fields);
     bool SendSaves();
     bool Take(Kind kind, Reader fields);                   // false: hang up
     bool Answer(Reader& fields);
@@ -128,6 +156,8 @@ private:
     bool m_Placed = false, m_Dressed = false, m_LookNew = false;
     struct Chest { char chest[kMaxChest], item[kMaxThing]; } m_Chests[64];
     unsigned m_ChestCount = 0;
+    char m_GoneThings[256][kMaxChest];
+    unsigned m_GoneCount = 0;
     Other m_Others[kMostOthers] = {};
     uint8_t m_AddonData[32 * 1024];                        // finished frames
     size_t m_AddonSize = 0;
