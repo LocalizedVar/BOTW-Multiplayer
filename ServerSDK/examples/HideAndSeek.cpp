@@ -75,7 +75,6 @@ static void Tick(uint32_t ms) {
 }
 
 static int Hurting(uint32_t player, uint32_t whom, uint32_t) {
-    if (g_Step == kWaiting) return 1;
     if (g_Step == kSeeking && g_Server->team(player) == kSeeks && g_Server->team(whom) == kHides) {
         g_Server->set_team(whom, kSeeks);                  // and helps from now on
         g_Server->say(0, (Name(player) + " has found " + Name(whom)).c_str());
@@ -98,10 +97,10 @@ static void Joined(uint32_t player) {                      // in the middle of a
 
 static void Left(uint32_t player) {                        // is still among the players while this runs
     if (g_Step == kWaiting) return;
+    g_Server->set_team(player, 0);                         // no longer counts
     const auto all = Here();
-    const auto seeks = std::count_if(all.begin(), all.end(), [&](uint32_t p) { return p != player && g_Server->team(p) == kSeeks; });
-    const auto hides = std::count_if(all.begin(), all.end(), [&](uint32_t p) { return p != player && g_Server->team(p) == kHides; });
-    if (!seeks || !hides) End("Too few are left. The game is over");
+    if (Hidden() && std::any_of(all.begin(), all.end(), [](uint32_t p) { return g_Server->team(p) == kSeeks; })) ShowBoard();
+    else End("Too few are left. The game is over");
 }
 
 MP_PLUGIN int MpPluginLoad(const MpServer* server, MpPlugin* plugin) {
@@ -109,7 +108,7 @@ MP_PLUGIN int MpPluginLoad(const MpServer* server, MpPlugin* plugin) {
     g_Server = server;
     g_Me = plugin;
     plugin->name = "HideAndSeek";
-    plugin->version = "1.1";
+    plugin->version = "1.2";
     plugin->tick = Tick;
     plugin->hurting = Hurting;
     plugin->joined = Joined;

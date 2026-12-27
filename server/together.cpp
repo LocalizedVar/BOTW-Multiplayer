@@ -212,7 +212,7 @@ void Server::SendMoon(uint32_t to) {
 }
 
 bool Server::SetMoon() {
-    if (!(RuleBits() & kSharedMoon)) return false;
+    if (!(RuleBits() & kSharedMoon) || !Players()) return false;
     if (m_Moon) return true;
     m_Moon = true;
     m_Setup.say("There will be a blood moon tonight");

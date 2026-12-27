@@ -1064,6 +1064,11 @@ static void MoonInAGame() {                                // mod/moon.hpp
 }
 
 static void BloodMoon() {
+    {
+        ServerSetup setup;
+        setup.say = [](const std::string&) {};
+        Check(!Server(setup).SetMoon(), "no blood moon where nobody is");
+    }
     MoonInAGame();
     ServerSetup setup = Running::Usual(0, 10000, 30000, 64);
     setup.hour = 20;
@@ -1266,13 +1271,17 @@ static void Game(const std::filesystem::path& home, const char* plugins) {
     setup.port = 0;
     setup.pvp = false;    // the game switches it on
     Running s(setup, home / "plugins");
-    Check(s.Said("plugin HideAndSeek 1.1"), "the example is loaded");
+    Check(s.Said("plugin HideAndSeek 1.2"), "the example is loaded");
     Playing a(s.server->Port(), "Zelda");
     Until([&] { return a.Heard("rules"); });
     Playing b(s.server->Port(), "Sidon");
     Until([&] { return b.Heard("rules"); });
     a.client.At(At("MainField", 0));
     b.client.At(At("MainField", 10));
+    net::Sleep(200);
+    a.client.Strike(b.client.Number(), 4, false);
+    net::Sleep(200);
+    Check(!b.Heard("struck") && !a.Shown("Zelda seeks!"), "nobody is hurt before the game, either");
     Check(Until([&] { return a.Shown("Zelda seeks!") && b.Shown("Zelda seeks!"); }, 9000), "it begins when two are there");
     Check(Until([&] { return !See(a.client, "Sidon").tag && See(a.client, "Sidon").team == 2; }), "no name, no place, two teams");
     Check(Until([&] { return b.Heard("count Hide! 5;board 1 hidden, looking for them:|Zelda=;"); }), "a countdown, and a board with who seeks");
@@ -1284,7 +1293,10 @@ static void Game(const std::filesystem::path& home, const char* plugins) {
     Check(Until([&] { return b.Shown("Zelda has found Sidon") && b.Shown("All were found!"); }) && !b.Heard("struck"), "a hit finds, and doesn't hurt");
     Check(Until([&] { return b.Heard("board ;count  0;"); }), "the board goes");
     Check(Until([&] { return See(a.client, "Sidon").tag == 15 && !See(a.client, "Sidon").team; }), "then all is as before");
-    Check(Until([&] { return a.Shown("Sidon seeks!"); }, 9000), "and the next one seeks");
+    auto c = std::make_unique<Playing>(s.server->Port(), "Impa");
+    Check(Until([&] { return a.Shown("Sidon seeks!") && a.Heard("board 2 hidden, looking for them:|Sidon=;"); }, 9000), "and the next one seeks");
+    c.reset();
+    Check(Until([&] { return a.Heard("board 1 hidden, looking for them:|Sidon=;"); }), "who leaves isn't counted any more");
 }
 
 // Another one: points for enemies.
@@ -1301,6 +1313,11 @@ static void Hunt(const std::filesystem::path& home, const char* plugins) {
     a.client.Gone("MainField_Enemy_Bokoblin_Middle_12");
     a.client.Gone("MainField_Barrel_13");
     Check(Until([&] { return a.Heard("board Hunt|Sidon=20|Zelda=2;"); }), "better enemies give more points, and the best hunter is the first");
+    {
+        Playing c(s.server->Port(), "Impa");
+        Check(Until([&] { return a.Heard("|Zelda=2|Impa=0;"); }), "who comes later is on the board");
+    }
+    Check(Until([&] { return a.Times("board Hunt|Sidon=20|Zelda=2;") == 2; }), "who leaves isn't any more");
     Check(Until([&] { return a.Shown("Sidon wins the hunt with 20 points") && b.Heard("give PutRupee_Gold;"); }, 14000) && !a.Heard("give"),
           "who has most gets a prize");
 }

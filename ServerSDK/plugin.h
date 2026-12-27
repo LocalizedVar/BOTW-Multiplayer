@@ -80,12 +80,14 @@ typedef struct MpServer {                                   /* what a plugin can
     void (*board)(uint32_t player, const char* title, const char* lines);
     /* a short text with a clock that goes down to 0:00. A new one takes its place; 0 seconds: none */
     void (*countdown)(uint32_t player, const char* text, int seconds);
-    /* an item for the player's bag, by its name in the game, such as "PutRupee_Gold" or "Weapon_Sword_001". They get it when their game can, and are
-     * told if there is no room. 0: nobody is there, or it is nothing that lies in a chest of the game: other things could harm a save */
+    /* an item for the player's bag, by its name in the game, such as "PutRupee_Gold" or "Weapon_Sword_001". They get it when their game can, one after
+     * the other, and are told if there is no room. At most 32 wait for a player, more are lost, and so are all
+     * when they end the game. 0: nobody is there, or it is nothing that lies in a chest of the game: other things could harm a save */
     int (*give)(uint32_t player, const char* item);
     /* quarters of a heart. `most`: how many they can have, `down`: 1 = they need help, see HelpUp in server.cfg; both may be null. -1: not known yet */
     int (*health)(uint32_t player, int* most, int* down);
-    int (*blood_moon)(void);                                /* one for all at the next midnight. 0: SharedTime or SharedBloodMoon is off */
+    int (*blood_moon)(void);                                /* one for all at the next midnight. 0: SharedTime or SharedBloodMoon is off,
+                                                             * or nobody is there */
 } MpServer;
 
 typedef struct MpPlugin {                                   /* what a plugin wants to hear; leave the rest 0 */

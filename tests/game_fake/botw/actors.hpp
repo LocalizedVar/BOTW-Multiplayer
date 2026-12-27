@@ -1,5 +1,5 @@
 #pragma once
-// In place of the ModdingSDK's: a list of actors in memory. For tests/world_test.cpp.
+// In place of the ModdingSDK's: a list of actors in memory. For tests/shared_world_test.cpp.
 #include <cstdint>
 #include <list>
 #include <string>

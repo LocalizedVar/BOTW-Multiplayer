@@ -48,7 +48,8 @@ void OnFrame() {
         s_Next = now + 5 * kSecond;
         s_Tries = 1;
         return;
-    } else if (++s_Tries < 10) return;                     // it can't be done just now
+    } else if (++s_Tries < 120) return;                    // it can't be done just now: for a minute
+    else g_Show(ui::Str<160>().Add("Your game couldn't take this: ").Add(shared_chests::NameOf(item)).s);
     base::Log("gift %s: %d", item, static_cast<int>(gave));
     s_Tries = 0;
     DropGift();
@@ -80,9 +81,11 @@ void Countdown(const char* text, unsigned seconds) {
 }
 
 void Give(const char* item) {
-    mp::Lock l(g_Busy);
-    if (g_GiftCount < 32) mp::Copy(g_Gifts[g_GiftCount++], item);
-    else base::Log("too many gifts at once, no %s", item);
+    {
+        mp::Lock l(g_Busy);
+        if (g_GiftCount < 32) { mp::Copy(g_Gifts[g_GiftCount++], item); return; }
+    }
+    g_Show(ui::Str<160>().Add("Too much is waiting for you already, you don't get: ").Add(shared_chests::NameOf(item)).s);
 }
 
 void Draw(ui::Canvas& c) {

@@ -86,15 +86,20 @@ static void Joined(uint32_t player) {                      // may still take par
     ShowBoard();
 }
 
+static void Left(uint32_t player) {
+    if (g_Points.erase(player) && g_Runs) ShowBoard();
+}
+
 MP_PLUGIN int MpPluginLoad(const MpServer* server, MpPlugin* plugin) {
     if (server->api < 4) return 0;                         // boards and `killed` are new in 4
     g_Server = server;
     g_Me = plugin;
     plugin->name = "Hunt";
-    plugin->version = "1.0";
+    plugin->version = "1.1";
     plugin->tick = Tick;
     plugin->killed = Killed;
     plugin->joined = Joined;
+    plugin->left = Left;
     g_Left = 1000 * Number("SecondsBetween", "60", 1);     // so that the settings are in the file before anyone comes
     Number("Players", "2", 1);
     Number("Seconds", "600", 10);
