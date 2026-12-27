@@ -16,7 +16,7 @@ using Name = ui::Str<64>;
 
 std::atomic<uint32_t> g_Whose{kUndecided};
 std::atomic<bool> g_Filled{false}, g_Unsent{false}, g_Uploading{false};
-char g_Which = '1';                                        // two folders by turns: the last session's stays until the next but one
+char g_Which = 0;                                          // two folders by turns: the last session's stays until the next but one
 
 struct Names {                                             // in the order they were added, each once
     Name all[kNames];
@@ -64,11 +64,12 @@ bool Redirect(const char* path, base::FileUse use, char (&other)[128]) {
 }
 
 // Fills the copy with what was written, the newest first. What finds no room waits in g_Left for the next time.
-void Pack() {
+void Pack(bool saved) {                                    // saved: the game has just written all of a save, and waits
     static Names s_All;
     unsigned writes;
     {
         mp::Lock l(g_Busy);
+        if (g_Writing && !saved) return;
         s_All = g_Left;
         for (unsigned i = g_Copies; i-- > 0;) s_All.Add(g_Copy[i].name.s);
         for (unsigned i = 0; i < g_Written.count; ++i)
@@ -111,7 +112,7 @@ bool Commit() {
     int tries = 0;
     while (g_Uploading.exchange(true) && ++tries < kTries) base::Sleep(kEachMs);
     if (tries == kTries) base::Log("saves: the last one is still on its way, this one goes with the next");
-    else Pack();
+    else Pack(true);
     g_Writing = false;
     g_Unsent = true;
     if (tries < kTries) g_Uploading = false;
@@ -124,11 +125,12 @@ public:
         g_Filled = false;
         base::MakeFolder(MOD_FOLDER);
         base::MakeFolder(kFolder);
-        char last = 0;
-        size_t n = 0;
-        base::ReadWhole(kWhich, &last, 1, n);
-        g_Which = n && last == '1' ? '2' : '1';
-        base::WriteWhole(kWhich, &g_Which, 1);
+        if (!g_Which) {                                    // once: a second try must not empty the other one, there may be unsent saves in it
+            char last = 0;
+            size_t n = 0;
+            base::ReadWhole(kWhich, &last, 1, n);
+            g_Which = n && last == '1' ? '2' : '1';
+        }
         ui::Str<128> f;
         f.Add(kFolder).Ch('/').Ch(g_Which);
         base::DeleteFolder(f.s);
@@ -144,10 +146,10 @@ public:
         base::MakeFolder(folder.s);
         return base::WriteWhole(path.s, g_Memory, whole);
     }
-    void Ready() override { g_Filled = true; }
+    void Ready() override { base::WriteWhole(kWhich, &g_Which, 1); g_Filled = true; }          // not before: a session that never began doesn't count
     bool Changed() override {
         if (!g_Unsent || g_Uploading.exchange(true)) return false;
-        if (!g_Copies && !g_Writing) Pack();               // what there was no room for
+        if (!g_Copies) Pack(false);                        // what there was no room for
         g_Next = 0;
         if (g_Copies) return true;
         CheckUnsent();                                     // none could be read

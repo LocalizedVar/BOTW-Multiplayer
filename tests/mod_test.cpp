@@ -17,6 +17,7 @@ static std::map<std::string, std::string> g_Files;
 static base::RedirectFunction g_Redirect = nullptr;
 static base::CommitFunction g_Commit = nullptr;
 static void (*g_WhileReading)() = nullptr;
+static std::string g_Emptied;                              // the folders: "1", "2"
 
 namespace base {
 void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
@@ -31,7 +32,7 @@ bool ReadWhole(const char* path, void* to, size_t most, size_t& size) {
 }
 bool WriteWhole(const char* path, const void* from, size_t size) { g_Files[path] = std::string(static_cast<const char*>(from), size); return true; }
 void MakeFolder(const char*) {}
-void DeleteFolder(const char*) {}
+void DeleteFolder(const char* path) { g_Emptied += std::string(path).substr(std::string(path).size() - 1); }
 void RedirectFiles(RedirectFunction redirect, CommitFunction commit) { g_Redirect = redirect; g_Commit = commit; }
 }  // namespace base
 
@@ -93,8 +94,21 @@ static void FindsInAGame() {                               // mod/finds.hpp
     Check(save == std::set<int>{3, 7, 8, 122} && told.size() == 1 && said.size() < 110, "with an older save they come again, without a word");
 }
 
+static void Folders() {                                    // of a session
+    const auto start = [](int tries, bool arrives) {       // the game is started, and joins
+        saves::g_Which = 0;
+        g_Emptied.clear();
+        for (int i = 0; i < tries; ++i) saves::Store()->Clear();
+        if (arrives) saves::Store()->Ready();
+        return g_Emptied;
+    };
+    Check(start(1, true) == "1" && start(1, true) == "2" && start(1, true) == "1", "each session has the folder of the last but one");
+    Check(start(3, false) == "222" && start(2, true) == "22", "however often the save begins to arrive, the last session's folder stays");
+}
+
 int main() {
     FindsInAGame();
+    Folders();
     const auto mb = [](double n, char c) { return std::string(static_cast<size_t>(n * (1 << 20)), c); };
     saves::Start();
     saves::Store()->Clear();
@@ -132,6 +146,15 @@ int main() {
     Write("0/game_data.sav", "whole"); g_Commit();
     const std::string last = Send();
     Check(last.starts_with("0/game_data.sav:5:w ") && !saves::Unsent(), "and afterwards the whole ones are");
+    // The game begins to write just before the client takes the rest
+    for (char c = '0'; c < '6'; ++c) Write((std::string(1, c) + "/game_data.sav").c_str(), mb(1, c));
+    g_Commit();
+    Send();
+    Write("5/game_data.sav", "half");
+    Check(Send() == "nothing" && saves::Unsent(), "nor when it has begun just before");
+    Write("5/game_data.sav", "whole"); g_Commit();
+    const std::string both = Send();
+    Check(both.starts_with("5/game_data.sav:5:w ") && both.find("0/game_data.sav:1048576:0") != std::string::npos && !saves::Unsent(), "then all of it goes");
     Write("big.sav", mb(5, 'b')); g_Commit();
     Check(Send() == "nothing" && !saves::Unsent(), "one that is too big for any round doesn't stop the others");
     return g_Fails != 0;
