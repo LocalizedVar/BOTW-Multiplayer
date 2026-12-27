@@ -168,7 +168,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
         std::lock_guard g(lock);
         world += t;
     }
-    void Rules(uint8_t r, bool same) override { Note("rules %d %s;", r, same ? "same" : "new"); }
+    void Rules(uint16_t r, bool same) override { Note("rules %d %s;", r, same ? "same" : "new"); }
     void Claimed(const char* chest, bool ours) override { Note("claim %s %d;", chest, ours); }
     void Gone(const char* thing, uint32_t who) override { Note("gone %s %u;", thing, who); }
     void Mobs(uint32_t whose, const Mob* m, unsigned n) override {
@@ -182,7 +182,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
     }
     void Taken(uint32_t number, uint32_t who) override { Note("taken %u by %u;", number, who); }
     std::atomic<float> hour{-1};
-    void RulesNow(uint8_t r) override { Note("now %d;", r); }
+    void RulesNow(uint16_t r) override { Note("now %d;", r); }
     void Time(float h, bool passed) override {
         hour = h;
         Note("time %d %d;", static_cast<int>(h), passed);
@@ -895,6 +895,25 @@ static void Names() {
     Until([&] { return See(a.client, "Impa").place.motion == kInTheAir; });
     a.client.WarpTo(impa);
     Check(Until([&] { return a.Shown("Impa is in the air"); }) && a.Times("warp") == 1, "nor to someone who is falling");
+    // Hearts.
+    const auto hearts = [&](Playing& of, const char* whose, int life, int most) {
+        return Until([&] { const Other o = See(of.client, whose); return o.life == life && o.most == most; });
+    };
+    b.client.Health(7, 12);
+    Check(hearts(a, "Sidon", 7, 12) && hearts(c, "Sidon", 7, 12), "everyone sees how many hearts someone has");
+    host.Do(a, [&] { server.ShowName(sidon, zelda, false); });
+    Until([&] { return !(See(a.client, "Sidon").tag & kTagName); });
+    b.client.Health(3, 12);
+    Check(hearts(c, "Sidon", 3, 12) && See(a.client, "Sidon").life == 7, "but not without the name");
+    host.Do(a, [&] { server.ShowName(sidon, zelda, true); });
+    Check(hearts(a, "Sidon", 3, 12), "and again when the name is back");
+    b.client.Health(-5, 100000);
+    Check(hearts(a, "Sidon", 0, kMostHealth), "never less than none, or more than there can be");
+    b.client.Health(16, 12);
+    {
+        Playing late(p, "Mipha");
+        Check(hearts(late, "Sidon", 16, 12), "who comes later sees them, too");
+    }
     // Teams.
     b.client.At(At("MainField", 5));
     c.client.At(At("MainField", 10));
@@ -1491,7 +1510,7 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Check(Until([&] { return !See(b.client, "Navi").placed; }), "whoever is hidden after they were seen is gone for the others");
         b.client.At(At("MainField", 60));
         b.client.WarpTo(a.client.Number());
-        Check(Until([&] { return b.Shown("Nobody knows where Navi is"); }) && See(a.client, "Tatl").place.x == 60,
+        Check(Until([&] { return b.Shown("Nobody knows where Navi is") && See(a.client, "Tatl").place.x == 60; }),
               "nobody can go to them, but they see the others");
         a.client.At(At("MainField", 51));
         Check(Until([&] { return See(b.client, "Navi").place.x == 51; }), "until they may be seen again");

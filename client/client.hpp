@@ -27,6 +27,7 @@ struct Other {
     uint16_t poseSize;                                     // 0: none, they are far away
     Look look;
     uint8_t tag, team;                                     // see enum Tag: what we may know of them
+    uint16_t life, most;                                   // quarters of a heart; most 0: not known
 };
 
 // The game's side of saves the server keeps. All of it is called on the client's thread.
@@ -48,7 +49,7 @@ protected:
 class WorldEvents {
 public:
     // See enum Rule. First of all after each time it has joined: what lies around is told anew, all of it. sameWorld: with the numbers it had before.
-    virtual void Rules(uint8_t rules, bool sameWorld) = 0;
+    virtual void Rules(uint16_t rules, bool sameWorld) = 0;
     virtual void Claimed(const char* chest, bool ours) = 0;
     virtual void Gone(const char* thing, uint32_t who) = 0;
     virtual void Mobs(uint32_t whose, const Mob* mobs, unsigned count) = 0;
@@ -56,7 +57,7 @@ public:
     virtual void Struck(uint32_t who, uint16_t quarters, bool down) = 0;
     virtual void Dropped(uint32_t number, uint32_t who, uint32_t theirs, const Thing& thing) = 0;     // also our own
     virtual void Taken(uint32_t number, uint32_t who) = 0; // also by us
-    virtual void RulesNow(uint8_t rules) = 0;              // they have changed while playing
+    virtual void RulesNow(uint16_t rules) = 0;              // they have changed while playing
     virtual void Time(float hour, bool passed) = 0;        // see Kind::Time, Kind::Weather and Kind::Warp
     virtual void Weather(uint8_t climate, uint8_t weather) = 0;
     virtual void Warp(const Place& to) = 0;
@@ -112,6 +113,7 @@ public:
     void At(const Place& place);                           // where the player is
     void At(const Place& place, const void* pose, size_t size);
     void Wears(const Look& look);                          // only when it has changed. Names nobody else could show are left out
+    void Health(int life, int most);                       // in quarters of a heart. Any number of times: only a change is told
     void Opened(const char* chest, const char* item);      // is told as soon as there is a server, up to 64 of them
     unsigned Others(Other* out, unsigned most);
     bool NameOf(uint32_t number, char (&out)[kMaxName + 1]);               // of another player
@@ -173,7 +175,8 @@ private:
     uint8_t m_Pose[kMaxPose];
     size_t m_PoseSize = 0;
     Look m_Look{};
-    bool m_Placed = false, m_Dressed = false, m_LookNew = false;
+    bool m_Placed = false, m_Dressed = false, m_LookNew = false, m_HealthNew = false;
+    uint16_t m_Life = 0, m_Most = 0;
     struct Chest { char chest[kMaxChest], item[kMaxThing]; };
     struct Name { char text[kMaxChest]; };
     Waiting<Chest, 64> m_Chests;

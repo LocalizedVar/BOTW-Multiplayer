@@ -5,6 +5,7 @@
 #include "botw/link.hpp"
 #include "botw/link_twin.hpp"
 #include "botw/world.hpp"
+#include "hearts.hpp"
 #include "ui/text_util.hpp"
 #include "ui/widgets.hpp"
 #include "way.hpp"
@@ -31,7 +32,7 @@ struct Shown {
 };
 Shown g_Shown[kMostSeen];
 
-struct Tag { float x, y, z; char name[mp::kMaxName + 1]; uint8_t team; };
+struct Tag { float x, y, z; char name[mp::kMaxName + 1]; uint8_t team; uint16_t life, most; };
 std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for the tags and g_Me
 Tag g_Tags[kMostSeen];
 unsigned g_TagCount = 0;
@@ -141,7 +142,7 @@ unsigned Nearest(const mp::Other* others, unsigned count, const botw::Matrix& li
 }
 
 Tag TagOf(const mp::Other& o, float x, float y, float z) {
-    Tag t{x, y, z, {}, o.team};
+    Tag t{x, y, z, {}, o.team, o.life, o.most};
     mp::Copy(t.name, o.player);
     return t;
 }
@@ -150,7 +151,7 @@ void OnFrame() {
     static mp::Other s_Others[mp::kMostOthers];
     botw::Matrix link;
     const bool there = botw::Link(link);
-    if (there) { TellWhereLinkIs(link); TellWhatLinkWears(); }
+    if (there) { TellWhereLinkIs(link); TellWhatLinkWears(); g_Client->Health(botw::Hearts(), botw::MostHearts()); }
     unsigned nearest[kMostSeen];
     const unsigned here = there ? g_Client->Others(s_Others, mp::kMostOthers) : 0, n = there ? Nearest(s_Others, here, link, nearest) : 0;
     for (Shown& s : g_Shown) s.wanted = false;
@@ -248,9 +249,11 @@ void DrawNames(ui::Canvas& c) {
         float x, y, far;
         if (!botw::InPicture(t.x, t.y + 2.15f, t.z, x, y, far) || x < -1.1f || x > 1.1f || y < -1.1f || y > 1.1f) continue;
         const float size = far < 10 ? 26 : far > 60 ? 16 : 26 - (far - 10) * 0.2f, w = c.Width(c.fonts->body, t.name, size);
-        const float px = 640 + 640 * x, py = 360 - 360 * y - size;
+        const float heart = size * 0.42f, below = t.most ? hearts::Height(heart) + 3 : 0;
+        const float px = 640 + 640 * x, py = 360 - 360 * y - size - below;
         c.Rect(px - w * 0.5f - 8, py - 2, w + 16, size + 6, {0, 0, 0, 0.45f});
         c.Text(c.fonts->body, px, py, size, t.name, TeamColor(t.team), ui::Align::Center);
+        if (t.most) hearts::Draw(c, px, py + size + 6, heart, t.life, t.most);
     }
     DrawWay(c);
 }

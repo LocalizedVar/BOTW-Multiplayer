@@ -20,10 +20,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ.get('BOTW_MODDING_SDK', os.path.join(HERE, '..', 'BOTW-ModdingSDK'))
-SDK_COMMIT = 'e88062f'                                     # raise it when the mod uses something newer
+SDK_COMMIT = '6e6ed29'                                     # raise it when the mod uses something newer
 
 
-SERVER = ['server/server.cpp', 'server/together.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
+SERVER = ['server/server.cpp', 'server/together.cpp', 'server/party.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
 TESTS = ['tests/net_test.cpp', 'client/client.cpp', 'client/network_pc.cpp', *SERVER]
 EXAMPLES = ['Welcome', 'HideAndSeek']                       # only the first comes with the server
 FOR_TESTS = ['Commands']

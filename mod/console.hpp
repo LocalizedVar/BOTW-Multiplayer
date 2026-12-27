@@ -7,14 +7,14 @@
 class Console : public ui::Widgets {
 public:
     void Load();                                           // the player's settings, from settings.txt
-    void Tick(ui::Canvas& c, mp::Client& client, uint8_t rules);           // every picture while playing; draws itself when open
+    void Tick(ui::Canvas& c, mp::Client& client, uint16_t rules);           // every picture while playing; draws itself when open
     bool IsOpen() const { return m_Open; }
 
 private:
     void Save();
     void Change(int by);
     void Players(const ui::Pad& p, mp::Client& client);
-    void Draw(ui::Canvas& c, mp::Client& client, uint8_t rules);
+    void Draw(ui::Canvas& c, mp::Client& client, uint16_t rules);
     void DrawPlayers(ui::Canvas& c, mp::Client& client);
     bool m_Open = false, m_Held = false, m_OnPlayers = false;              // which half the cursor is in
     int m_Row = 0, m_Top = 0;

@@ -17,7 +17,7 @@ constexpr uint64_t kSecond = base::kTicksPerSecond;
 using GoneThing = char[mp::kMaxChest];
 
 mp::Client* g_Client = nullptr;
-std::atomic<uint8_t> g_Rules{0};                           // as they were told last
+std::atomic<uint16_t> g_Rules{0};                           // as they were told last
 
 // ---- from the client's thread to the game's ---------------------------------
 
@@ -28,14 +28,14 @@ unsigned g_GoneIn = 0, g_GoneOut = 0;
 News g_News;
 
 struct Events final : mp::WorldEvents {
-    void Rules(uint8_t rules, bool sameWorld) override {
+    void Rules(uint16_t rules, bool sameWorld) override {
         g_Rules = rules;
         mp::Lock l(g_Busy);
         g_News.Anew(sameWorld);
         together::Joined();
         if (!sameWorld) players::Follow(0);                // the numbers of the players begin anew, too
     }
-    void RulesNow(uint8_t rules) override { g_Rules = rules; }
+    void RulesNow(uint16_t rules) override { g_Rules = rules; }
     void Time(float hour, bool passed) override { together::Time(hour, passed); }
     void Weather(uint8_t climate, uint8_t weather) override { together::Weather(climate, weather); }
     void Warp(const mp::Place& to) override { together::Warp(to); }
@@ -218,7 +218,7 @@ void OnFrame() {
 
 }  // namespace
 
-uint8_t Rules() { return g_Client && g_Client->Now() == mp::State::Online ? g_Rules.load() : 0; }
+uint16_t Rules() { return g_Client && g_Client->Now() == mp::State::Online ? g_Rules.load() : uint16_t{0}; }
 bool Shared() { return (g_Rules & mp::kSharedWorld) != 0; }
 bool IsGone(uint32_t number) { return g_Told.Has(number); }
 

@@ -10,7 +10,7 @@
 
 namespace mp {
 
-inline constexpr uint16_t kProtocol = 6;                   // raise it when a message changes
+inline constexpr uint16_t kProtocol = 7;                   // raise it when a message changes
 inline constexpr uint16_t kDefaultPort = 26190;
 inline constexpr uint32_t kMagic = 0x57544F42;             // "BOTW"
 inline constexpr size_t kMaxFrame = 16 * 1024;                  // kind and fields
@@ -21,6 +21,7 @@ inline constexpr size_t kMaxThing = 40, kMaxChest = 64;    // with the 0 at the 
 inline constexpr size_t kMaxChests = 2048;                 // the game has about 1600
 inline constexpr size_t kMaxLoose = 300;                   // things that lie around, on the whole server
 inline constexpr size_t kMaxMobs = 24;                     // in one message
+inline constexpr uint16_t kMostHealth = 400;               // quarters of a heart. The game has 30 hearts, and yellow ones on top
 inline constexpr size_t kChunk = 8 * 1024;                 // of a file, in one message
 inline constexpr size_t kMaxSaveFile = 4 << 20, kMaxSaveFiles = 64;
 
@@ -47,7 +48,7 @@ enum class Kind : uint8_t {
     Opened = 16,     // c: text chest, text item: the player has opened it, and this was in it
                      // s: text chest, text item, text who: open it here, too. The item is for this player; "" is none
 
-    Rules = 17,      // s: u8, see enum Rule (they may change: RulesNow); u32 which world. After Welcome
+    Rules = 17,      // s: u16, see enum Rule (they may change: RulesNow); u32 which world. After Welcome
                      // Another world means that the numbers of Drop begin anew
     Claim = 18,      // c: text chest: the player is about to open it
                      // s: text chest, u8 1 = go on, 0 = someone else was first, what is in it is theirs
@@ -72,12 +73,13 @@ enum class Kind : uint8_t {
 
     // Together.
     Tag = 32,        // s: u32 number, u8 see enum Tag, u8 team or 0: what this player may know of that one. After Joined, and when it changes
-    RulesNow = 33,   // s: u8, see enum Rule
+    RulesNow = 33,   // s: u16, see enum Rule
     Time = 34,       // c: f32 hour: the player has waited until then, at a fire or in bed
                      // s: f32 hour, u8 1 = it has passed, so that a day ends at midnight; 0 = only set the clock right
     Weather = 35,    // c: u8 climate the player is in or kNoClimate, u8 weather there
                      // s: u8 climate, u8 weather to have there; kNatural: what the game wants, and tell it. kNoClimate: everywhere
     Warp = 36,       // c: u32 to whom. s: a Place: go there
+    Health = 37,     // c: u16 quarters of a heart, u16 at most: the player's, whenever they change. s: u32 number, the same: with the name only
 
     // Everything else.
     Say = 30,        // s: text for the screen
@@ -99,7 +101,7 @@ struct Look {                                              // names of the game;
 
 enum Again : uint8_t { kForGood, kOtherPassword, kLater };                   // after Refused, what trying again needs: nothing helps; another password; a while
 
-enum Rule : uint8_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16 };
+enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16 };
                                                                 // kPvPSlowTime: flurry rush and slow time while aiming stay as they are
 
 enum Tag : uint8_t { kTagName = 1, kTagFind = 2, kTagWarp = 4 };           // the name is shown; where they are; one may go there

@@ -6,7 +6,7 @@
 namespace shared_world {
 
 void Start(mp::Client& client);                            // after players::Start()
-uint8_t Rules();                                           // of the server, see enum mp::Rule; 0 when not connected
+uint16_t Rules();                                          // of the server, see enum mp::Rule; 0 when not connected
 bool Shared();                                             // also while the connection is lost: what happens then is told afterwards
 bool IsGone(uint32_t number);                              // whether something of the map has just been taken, broken or killed
 

@@ -1,4 +1,5 @@
-// What makes it one party: who sees whose name and place, going to each other, teams, the same time and weather. The rest of the server is in server.cpp.
+// What makes it one party: who sees whose name and place, going to each other, teams, the same time and weather. How they fare together
+// is in party.cpp, the rest of the server in server.cpp.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -27,6 +28,7 @@ void Server::SendTag(const Peer& of, Peer& to) {
     Writer m(Kind::Tag);
     m.U32(of.number).U8(TagOf(of, to)).U8(of.team);
     Send(to, m);
+    SendHealth(of, to);
     if (of.placed) SendPlace(of, to);
 }
 
@@ -83,9 +85,9 @@ void Server::ForgetPlayer(Peer& p) {
 
 // ---- rules that may change while playing -------------------------------------
 
-uint8_t Server::RuleBits() const {
-    return static_cast<uint8_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0) |
-                                (m_Setup.sharedTime ? kSharedTime : 0) | (m_Setup.sharedWeather ? kSharedWeather : 0));
+uint16_t Server::RuleBits() const {
+    return static_cast<uint16_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0) |
+                                 (m_Setup.sharedTime ? kSharedTime : 0) | (m_Setup.sharedWeather ? kSharedWeather : 0));
 }
 
 bool Server::SetRule(const std::string& name, bool on) {
@@ -98,7 +100,7 @@ bool Server::SetRule(const std::string& name, bool on) {
         if (*r.value == on) return true;
         *r.value = on;
         Writer m(Kind::RulesNow);
-        m.U8(RuleBits());
+        m.U16(RuleBits());
         SendAll(0, m);
         if (r.value == &m_Setup.nameTags || r.value == &m_Setup.findPlayers || r.value == &m_Setup.warpToPlayers) SendTags();
         if (r.value == &m_Setup.sharedTime && on) SendTime(0, false);

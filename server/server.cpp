@@ -237,6 +237,7 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
         case Kind::Warp: return TakeWarp(p, fields);
         case Kind::Time: return TakeTime(p, fields);
         case Kind::Weather: return TakeWeather(p, fields);
+        case Kind::Health: return TakeHealth(p, fields);
         case Kind::Addon: {
             char channel[kMaxText + 1];
             fields.Text(channel);
@@ -331,7 +332,7 @@ bool Server::LetIn(Peer& p) {
     welcome.U32(p.number).U8(m_Setup.allowClientSaves).Text(m_Setup.name.c_str()).Text(("Joined " + m_Setup.name + " as " + p.player).c_str());
     Send(p, welcome);
     Writer rules(Kind::Rules);
-    rules.U8(RuleBits()).U32(m_World);
+    rules.U16(RuleBits()).U32(m_World);
     Send(p, rules);
     p.sending = !m_Setup.allowClientSaves;
     Writer joined(Kind::Joined);

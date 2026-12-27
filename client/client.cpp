@@ -34,6 +34,14 @@ void Client::Wears(const Look& look) {
     for (int i = 0; i < 3; ++i) if (!GoodWeapon(i, look.weapon[i])) m_Look.weapon[i][0] = 0;
     m_Dressed = m_LookNew = true;
 }
+void Client::Health(int life, int most) {
+    const auto tame = [](int v) { return static_cast<uint16_t>(v < 0 ? 0 : v > kMostHealth ? kMostHealth : v); };
+    Lock l(m_Busy);
+    if (m_Life == tame(life) && m_Most == tame(most)) return;
+    m_Life = tame(life);
+    m_Most = tame(most);
+    m_HealthNew = true;
+}
 void Client::Opened(const char* chest, const char* item) {
     if (!GoodChest(chest)) return;
     Lock l(m_Busy);
@@ -208,18 +216,20 @@ bool Client::SendPing() {
 bool Client::Work(uint64_t now) {
     if (now - m_PingAt >= setup.pingMs && !SendPing()) return false;
     if (now - m_PlaceAt >= setup.placeMs) {
-        Writer here(Kind::Here), look(Kind::Look);
-        bool any, dressed;
+        Writer here(Kind::Here), look(Kind::Look), health(Kind::Health);
+        bool any, dressed, hurt;
         {
             Lock l(m_Busy);
             any = m_Placed;
             dressed = m_LookNew;
             if (any) here.Where(m_Place).Bytes(m_Pose, m_PoseSize);
             if (dressed) look.Wears(m_Look);
-            m_Placed = m_LookNew = false;
+            hurt = m_HealthNew && m_Most;
+            health.U16(m_Life).U16(m_Most);
+            m_Placed = m_LookNew = m_HealthNew = false;
         }
         if (any) m_PlaceAt = now;
-        if ((dressed && !Send(look)) || (any && !Send(here))) return false;
+        if ((dressed && !Send(look)) || (hurt && !Send(health)) || (any && !Send(here))) return false;
     }
     if (!SendWaiting(m_Chests, Kind::Opened, [](Writer& m, const Chest& c) { m.Text(c.chest).Text(c.item); }) ||
         !SendWaiting(m_Gone, Kind::Gone, [](Writer& m, const Name& n) { m.Text(n.text); }) || !SendTaken())
@@ -340,7 +350,7 @@ bool Client::Take(Kind kind, Reader fields) {
             m_Told = false;
             m_Number = number;
             m_PlaceAt = 0;
-            { Lock l(m_Busy); m_LookNew = m_Dressed; }
+            { Lock l(m_Busy); m_LookNew = m_Dressed; m_HealthNew = true; }
             SetWhy("");
             m_State = State::Online;
             Show(text);
@@ -424,6 +434,13 @@ bool Client::Take(Kind kind, Reader fields) {
             if (Other* o = Find(number); o && fields.Ok()) { o->tag = tag; o->team = team; }
             return true;
         }
+        case Kind::Health: {
+            const uint32_t number = fields.U32();
+            const uint16_t life = fields.U16(), most = fields.U16();
+            Lock l(m_Busy);
+            if (Other* o = Find(number); o && fields.Ok()) { o->life = life; o->most = most; }
+            return true;
+        }
         case Kind::Opened: {
             char chest[kMaxChest], item[kMaxThing];
             const bool good = fields.Name(chest) && fields.Name(item);
@@ -467,7 +484,7 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     WorldEvents& to = *setup.world;
     char name[kMaxChest];
     if (kind == Kind::Rules) {
-        const uint8_t rules = fields.U8();
+        const uint16_t rules = fields.U16();
         const uint32_t world = fields.U32();
         if (!fields.Ok()) return true;
         const bool same = world == m_World;
@@ -510,7 +527,7 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
         }
         to.Dropped(number, who, theirs, t);
     } else if (kind == Kind::RulesNow) {
-        const uint8_t rules = fields.U8();
+        const uint16_t rules = fields.U16();
         if (fields.Ok()) to.RulesNow(rules);
     } else if (kind == Kind::Time) {
         const float hour = fields.F32();

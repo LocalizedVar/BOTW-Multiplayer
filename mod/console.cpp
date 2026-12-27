@@ -51,7 +51,7 @@ void Console::Change(int by) {
     Save();
 }
 
-void Console::Tick(Canvas& c, mp::Client& client, uint8_t rules) {
+void Console::Tick(Canvas& c, mp::Client& client, uint16_t rules) {
     using base::pad::Button;
     const bool both = base::pad::Held(Button::Down) && base::pad::Held(Button::A), pressed = both && !m_Held;
     m_Held = both;
@@ -88,7 +88,7 @@ void Console::Players(const Pad& p, mp::Client& client) {
     }
 }
 
-void Console::Draw(Canvas& c, mp::Client& client, uint8_t rules) {
+void Console::Draw(Canvas& c, mp::Client& client, uint16_t rules) {
     const Font& f = c.fonts->body;
     c.RectV(0, 0, 1280, 720, {0.03f, 0.06f, 0.08f, 0.86f}, {0.01f, 0.02f, 0.03f, 0.90f});
     c.Text(c.fonts->title, 640, 30, 54, "Console", Pal::kText, Align::Center);

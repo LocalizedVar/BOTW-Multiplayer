@@ -87,7 +87,7 @@ private:
     void SendPlace(const Peer& of, Peer& to);
     void NotKnown(const Peer& of, Peer& to);               // where they are, from now on
     void Hide(Hidden& what, uint32_t of, uint32_t to, bool shown);
-    uint8_t RuleBits() const;
+    uint16_t RuleBits() const;
     void SendTime(uint32_t to, bool passed);
     void TellTime();
     void SendWeather(uint32_t to, uint8_t climate, uint8_t weather);
@@ -98,6 +98,8 @@ private:
     bool TakeWarp(Peer& p, Reader& fields);
     bool TakeTime(Peer& p, Reader& fields);
     bool TakeWeather(Peer& p, Reader& fields);
+    bool TakeHealth(Peer& p, Reader& fields);              // party.cpp
+    void SendHealth(const Peer& of, Peer& to);
     void Accept();
     bool Read(Peer& p);                                    // false: hang up
     bool Take(Peer& p, Kind kind, Reader fields);

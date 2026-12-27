@@ -1,5 +1,5 @@
 #pragma once
-// Someone who is connected. Only for server.cpp and together.cpp.
+// Someone who is connected. Only for server.cpp, together.cpp and party.cpp.
 #include <map>
 #include <memory>
 #include <set>
@@ -28,6 +28,7 @@ struct Server::Peer {
     Look look{};
     std::set<uint32_t> knows;                              // of whom it was told where they are
     uint8_t team = 0, climate = kNoClimate;
+    uint16_t life = 0, most = 0;                           // quarters of a heart; most 0: not known
     uint64_t waited = 0, warped = 0;                       // when last
     std::map<uint32_t, uint64_t> struck;                   // whom it has hurt, and when last
     SaveFiles toSend, arriving;
