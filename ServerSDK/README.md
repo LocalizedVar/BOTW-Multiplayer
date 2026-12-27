@@ -20,7 +20,7 @@ Put the file into `plugins` next to the server and start the server again. A plu
 
 -   **Hear of** players who join, leave, move, open a chest, save, wait at a fire, go to another player, hit another player. Most of it can be turned down.
 -   **Names and places**: hide a player's name (`show_name`), or where they are (`let_find`), from everyone or from one player.
-    To make a player invisible for all, return 0 in `moved`: the others don't get to know of the move.
+    To make a player invisible for all, return 0 in `moved`: they are gone for the others until it returns 1 again.
 -   **Teams** (`set_team`): the names get the team's colour, and players of a team can't hurt each other unless `FriendlyFire` is on.
 -   **Take a player somewhere** (`warp`), on the map they are on.
 -   **Time and weather** for all (`set_hour`, `set_weather`).

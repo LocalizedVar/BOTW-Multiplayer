@@ -17,10 +17,10 @@
 namespace mp {
 
 struct ServerSetup {
-    std::string name = "BOTW server";
+    std::string name = "My BOTW server";
     std::string address = "127.0.0.1";                     // only this PC. "0.0.0.0": everyone who can reach it
     uint16_t port = kDefaultPort;                          // 0: any free one, see Port()
-    // What these mean is said where server.cfg is written: main.cpp.
+    // The usual values of server.cfg. What they mean is said where it is written: main.cpp.
     size_t mostPlayers = 16;
     bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false, friendlyFire = false;
     bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true;
@@ -37,7 +37,7 @@ public:
     virtual bool Joining(const std::string& /*player*/, const std::string& /*address*/, std::string& /*why*/) { return true; }
     virtual void Joined(uint32_t) {}
     virtual void Left(uint32_t) {}
-    virtual bool Moved(uint32_t, const Place&) { return true; }
+    virtual bool Moved(uint32_t, const Place&) { return true; }            // false: until the next one nobody sees them
     virtual void Message(uint32_t, const char* /*channel*/, const uint8_t*, size_t) {}
     virtual bool Opened(uint32_t, const char* /*chest*/, const char* /*item*/) { return true; }       // false: it isn't shared
     virtual bool Waiting(uint32_t, float /*hour*/) { return true; }                    // false: the time stays as it was, for them too
@@ -70,19 +70,22 @@ public:
     void SetTeam(uint32_t player, uint8_t team);           // 0: none
     uint8_t TeamOf(uint32_t player) const;
     bool SetRule(const std::string& name, bool on);        // as in server.cfg. False: there is no such one, or it can't change while playing
-    bool Warp(uint32_t player, const Place& to);           // only on the map they are on; it is their game that knows whether it can
+    // Only on the map they are on, which `to` may leave out. False: they aren't in the world, or there is no such place. Their game may still not do it.
+    bool Warp(uint32_t player, Place to);
     double Hour() const;
     void SetHour(double hour, bool passed);                // passed: a day ends at midnight, as if they had waited
     void SetWeather(uint8_t weather);                      // for all, everywhere; kNatural: as the game wants
 
 private:
     struct Peer;
+    struct Chest;
     using Hidden = std::set<std::pair<uint32_t, uint32_t>>;                // of, to
     static bool IsIn(const std::unique_ptr<Peer>& p);
     uint8_t TagOf(const Peer& of, const Peer& to) const;
     void SendTag(const Peer& of, Peer& to);
     void SendTags();
     void SendPlace(const Peer& of, Peer& to);
+    void NotKnown(const Peer& of, Peer& to);               // where they are, from now on
     void Hide(Hidden& what, uint32_t of, uint32_t to, bool shown);
     uint8_t RuleBits() const;
     void SendTime(uint32_t to, bool passed);
@@ -112,14 +115,15 @@ private:
     void Forget();                                         // what is too old
     void ReadChests();
     bool Shares(const std::string& item) const;
-    void SendChest(Peer& p, const std::string& chest);
+    void SendChest(Peer& p, const Chest& chest);
     bool TakeSave(Peer& p, Kind kind, Reader& fields);
     bool LetIn(Peer& p);
     void Send(Peer& p, Writer& message);
     void SendAll(uint32_t to, Writer& message, const Peer* except = nullptr);
     bool Flush(Peer& p);
     void MoreOfTheSave(Peer& p);
-    bool Refuse(Peer& p, const std::string& why);
+    bool Refuse(Peer& p, const std::string& why, Again again = kForGood);
+    void MakeRoomForGone();
     Peer* Find(uint32_t number) const;
 
     ServerSetup m_Setup;
@@ -133,11 +137,13 @@ private:
     struct Wrong { int times = 0; uint64_t last = 0; };
     bool TooManyWrong(const std::string& address);
     std::map<std::string, Wrong> m_New;                    // new players, by address; `last` is when the first of them came
-    struct Chest { std::string item, who; };
-    std::map<std::string, Chest> m_Chests;                 // opened ones, and by whom first
+    // By their numbers on the map: a name can be made up in many ways for one number.
+    struct Chest { std::string name, item, who; };
+    std::map<uint32_t, Chest> m_Chests;                    // opened ones, and by whom first
     struct Claimed { uint32_t who; uint64_t since; };
-    std::map<std::string, Claimed> m_Claims;               // chests that are being opened
-    std::map<std::string, uint64_t> m_Gone;                // things of the map, and when
+    std::map<uint32_t, Claimed> m_Claims;                  // chests that are being opened
+    struct GoneThing { std::string name; uint32_t who; uint64_t since; };
+    std::map<uint32_t, GoneThing> m_Gone;                  // things of the map
     struct Owner { uint32_t who; uint64_t heard, hit; };
     std::map<uint32_t, Owner> m_Mobs;                      // whose game moves an enemy
     struct Loose { uint32_t who, theirs; Thing thing; uint64_t since; };

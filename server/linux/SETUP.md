@@ -80,8 +80,11 @@ Try it in PowerShell **on the PC**. `TcpTestSucceeded` has to be `True`:
 Test-NetConnection VM_IP -Port 26190
 ```
 
-**Who can reach the port can join**, and choose any name nobody has yet; there is no password for the server as a whole. Nothing but the password is protected on the way. To let in only
-your friends, allow the port at the hoster only from their addresses.
+**Who can reach the port can join**, and choose any name nobody has yet; there is no password for the server as a whole. To let in only your friends, allow the port at the hoster only from their addresses.
+
+**Nothing is encrypted.** The password itself is never sent, but whoever can listen on the way, for example in the same open Wi-Fi, reads all else, can try out passwords against
+a login they have heard, and can log in as a player whose first and a later login they have heard. Against that, and to keep strangers out as well, put the server and the players into a
+VPN such as WireGuard or Tailscale, use the server's address in it, and don't open the port to the internet at all. In any case choose a password that is used nowhere else.
 
 ## 6. Join
 

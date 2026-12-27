@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include "../mod/climates.hpp"
 #include "../mod/clock_right.hpp"
 #include "../mod/news.hpp"
 #include "../shared/sockets.hpp"
@@ -24,6 +25,7 @@
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 static const char *const kWelcome = "Welcome.dll", *const kBroken = "Broken.dll", *const kHide = "HideAndSeek.dll",
+                  *const kCommands = "Commands.dll",
                   *const kCantLoad = "plugin Broken: Windows can't load it";
 #else
 #include <unistd.h>
@@ -34,6 +36,7 @@ static void strcpy_s(char (&to)[N], const char* from) {
 }
 #define sprintf_s snprintf
 static const char *const kWelcome = "Welcome.so", *const kBroken = "Broken.so", *const kHide = "HideAndSeek.so",
+                  *const kCommands = "Commands.so",
                   *const kCantLoad = "plugin Broken: Linux can't load it";
 #endif
 using namespace mp;
@@ -253,6 +256,45 @@ static void Messages() {
     Writer big(Kind::Hello);
     for (size_t i = 0; i < kMaxFrame + 10; ++i) big.U8(1);
     Check(!big.Ok() && big.Size() == kMaxFrame + 2, "a message can't grow too big");
+    Writer long_(Kind::Say);
+    const std::string e = "\xC3\xA9";    // é, two bytes
+    std::string many = "x";
+    for (int i = 0; i < 200; ++i) many += e;
+    long_.Text(many.c_str());
+    Reader back(long_.Frame() + 3, long_.Size() - 3);
+    back.Text(t);
+    Check(strlen(t) == kMaxText && many.starts_with(t) && t[kMaxText - 1] == e[1], "a text that is too long is cut");
+    Writer longer(Kind::Say);
+    longer.Text((e + many).c_str() + 1);
+    Reader again(longer.Frame() + 3, longer.Size() - 3);
+    again.Text(t);
+    Writer odd(Kind::Say);
+    odd.Text((many + e).substr(1).c_str());
+    Reader third(odd.Frame() + 3, odd.Size() - 3);
+    third.Text(t);
+    Check(strlen(t) == kMaxText - 1 && t[kMaxText - 2] == e[1], "but not in the middle of a letter");
+}
+
+static void Helpers() {    // shared/text.hpp
+    std::string got;
+    const auto read = [&](const std::string& text) {
+        got.clear();
+        EachSetting(text.data(), text.size(), [&](const char* key, const char* value) { got += std::string(key) + "=" + value + ";"; });
+        return got;
+    };
+    Check(read("\xEF\xBB\xBFserver = 192.168.0.10 \r\nport=26190\r\nplayer=\tLink\r\npassword= two words \nnothing\n=x") ==
+              "server=192.168.0.10;port=26190;player=Link;password=two words;=x;",
+          "connect.txt is read as an editor leaves it: with a mark in front, spaces, and either end of line");
+    Check(read("a=" + std::string(100, 'x') + "\nb=1") == "a=" + std::string(63, 'x') + ";b=1;" && read("").empty() && read("\xEF\xBB").empty(),
+          "too long, empty, cut off");
+    uint8_t ip[4];
+    Check(ReadAddress("192.168.0.10", ip) && ip[0] == 192 && ip[3] == 10 && ReadAddress("0.0.0.0", ip), "addresses");
+    bool none = true;
+    for (const char* a : {"", "1.2.3", "1.2.3.4.5", "1.2.3.256", "1..2.3", "a.b.c.d", "1.2.3.4 ", "00001.2.3.4", "1.2.3."}) none = none && !ReadAddress(a, ip);
+    Check(none, "and what is none");
+    Check(NumberAtEnd("MainField_TBox_Field_Stone_3063385243") == 3063385243u && NumberAtEnd("A_1_22") == 22 && !NumberAtEnd("A_1_x") && !NumberAtEnd("") &&
+              NumberAtEnd("A_4294967295") == 4294967295u && !NumberAtEnd("A_4294967296") && !NumberAtEnd("A_99999999999999999999999"),
+          "the number at the end of a name");
 }
 
 // ---- the world -------------------------------------------------------------
@@ -406,6 +448,14 @@ static void Chests(const std::filesystem::path& home) {
         b.client.Opened(last, "PutRupee_Red");
         Check(Until([&] { return a.Got("Stone_257076453=/Sidon"); }) && !a.Got("Stone_246237684"), "who opens one that is open changes nothing");
         Check(!b.Got("Stone_246330360") && !b.Got("Wood_249226348"), "keys of shrines and what a quest needs stay for everyone");
+        b.client.Claim(key);
+        b.client.Claim(maracas);
+        b.client.Claim(ore);
+        Check(Until([&] { return b.Heard("Stone_246237684 0;"); }) && b.Heard("Stone_246330360 1;") && b.Heard("Wood_249226348 1;"),
+              "and they are full for whoever opens them next, unlike the others");
+        a.client.Opened("Made_TBox_Up_246237684", "Item_Ore_E");
+        a.client.Opened("MainField_TBox_Field_Stone_938107", "");
+        Check(Until([&] { return b.Got("Stone_938107="); }) && !b.Got("Made_TBox_Up"), "a chest is known by its number: another name for it is no other chest");
         Playing c(p, "Impa");
         Check(Until([&] { return c.Got("Stone_257076453="); }) && c.Got("Stone_246237684=/Zelda"), "who comes later hears of all");
     }
@@ -530,6 +580,23 @@ static void Things() {
         Until([&] { return a.Times("Item_Fruit_B") == 398; });
         Check(a.Times("Item_Fruit_B") == 398 && !a.Heard("taken 2 by") && a.Heard("taken 3 by 0"), "who drops very much only pushes out their own");
     }
+    {
+        std::string all = Hello(kProtocol);
+        for (int i = 1; i <= 9000; ++i) {
+            Writer w(Kind::Gone);
+            w.Text(("MainField_Barrel_" + std::to_string(i)).c_str());
+            all.append(reinterpret_cast<const char*>(w.Frame()), w.Size());
+        }
+        Raw(p, all);
+        Until([&] { return b.Heard("Barrel_9000 "); });
+        b.client.Gone("MainField_Barrel_7777777");
+        Until([&] { return a.Heard("Barrel_7777777"); });
+        Playing late(p, "Mipha");
+        Check(Until([&] { return late.Heard("Barrel_7777777"); }) && late.Heard("Barrel_9000 ") && late.Heard(barrel) && late.Heard(axe) &&
+                  !late.Heard("Barrel_1 "),
+              "nine thousand things gone push out the oldest of whoever took most, not those of others, and new ones find room");
+        Check(late.Times("gone") > 7000 && late.Times("gone") <= 8000 && s.Said("Too much is gone"), "all others are still known, and the server says so");
+    }
     Writer tag(Kind::Gone), ganon(Kind::Drop), cut(Kind::Mobs), many(Kind::Mobs);
     tag.Text("MainField_LinkTagAnd_5");
     ganon.U32(1).One(Lying("Enemy_Ganon", 1));
@@ -561,7 +628,7 @@ static void Things() {
 
 // Between a client and the server: a cable one can pull.
 struct Cable {
-    std::atomic<bool> stop{false}, pulled{false};
+    std::atomic<bool> stop{false}, pulled{false}, slow{false};    // slow: at most half a megabyte a second to the server
     uint16_t port = 0;
     Cable(uint16_t to) {
         sockaddr_in at{};
@@ -593,6 +660,7 @@ private:
                 char b[4096];
                 const int n = net::Receive(ends[i], b, sizeof(b), 1);
                 good = n >= 0 && (!n || net::Send(ends[1 - i], b, static_cast<size_t>(n)));
+                if (slow && !i && n > 0) net::Sleep(static_cast<unsigned>(n) / 512);
             }
         for (int e : ends)
             if (e >= 0) net::Close(e);
@@ -663,6 +731,10 @@ static void WhileNobodyLooks() {    // mod/news.hpp
         taken += i.kind == NewsItem::kTaken;
     }
     Check(room && dropped == kMaxLoose && taken == kMaxLoose, "all that can lie around at once finds room");
+    n.Hit(9, 1);
+    n.Taken(9);
+    n.ForgetHits();
+    Check(n.Next(i) && i.kind == NewsItem::kTaken && !n.Next(i), "blows can be forgotten, and nothing else");
     n.Taken(5);
     n.Hit(9, 1);
     n.Anew(true);
@@ -888,6 +960,16 @@ static void TimeAndWeather() {
     b.client.Weather(3, 1);
     a.client.Weather(3, kNatural);
     Check(Until([&] { return a.Heard("weather 3 1;"); }), "and they get theirs when they are back");
+    a.client.Weather(4, kNatural);
+    b.client.Weather(4, kNatural);
+    Until([&] { return a.Heard("weather 4 2;") && b.Heard("weather 4 2;"); });
+    const int before = b.Times("weather 3");
+    b.client.Weather(3, kNatural);
+    b.client.Weather(3, 6);
+    net::Sleep(200);
+    a.client.Weather(3, kNatural);
+    Check(Until([&] { return a.Heard("weather 3 6;"); }) && b.Times("weather 3") == before,
+          "back in a region that nobody else is in, it is up to them");
     host.Do(a, [&] { server.SetWeather(3); });
     Check(Until([&] { return a.Heard("weather 255 3;") && b.Heard("weather 255 3;") && c.Heard("weather 255 3;"); }), "a plugin makes it rain for all");
     {
@@ -904,6 +986,48 @@ static void TimeAndWeather() {
           "a region that doesn't exist is no message of ours");
 }
 
+static void WeatherHere() {    // mod/climates.hpp
+    Climates w;
+    std::string told;
+    bool online = true;
+    uint64_t now = 100;
+    const auto frames = [&](uint8_t climate, uint8_t weather, int n = 10, bool byItself = true) {
+        uint8_t ask = 0;
+        for (int i = 0; i < n; ++i)
+            ask = w.Frame(climate, weather, byItself, ++now, 5, [&](uint8_t c, uint8_t what) {
+                if (online) told += std::to_string(c) + ":" + std::to_string(what) + " ";
+                return online;
+            });
+        return ask;
+    };
+    const auto said = [&] { return std::exchange(told, ""); };
+    Check(frames(3, 0) == kNatural && said() == "3:255 3:0 ", "the server hears where one is, and then what the weather is");
+    frames(3, 2, 3);
+    frames(3, 0, 20);
+    Check(said().empty(), "not of what lasts only a moment");
+    frames(3, 2, 20, false);
+    Check(said().empty(), "nor of a cutscene's");
+    frames(3, 2);
+    Check(said() == "3:2 ", "but of what stays");
+    w.Heard(3, 5);
+    Check(frames(3, 2) == 5 && said().empty(), "another's weather is asked for");
+    Check(frames(4, 5) == kNatural && said() == "4:255 4:5 ", "in another region it is one's own again");
+    Check(frames(3, 1) == kNatural && said() == "3:255 3:1 ", "and back in the first one what was heard long ago doesn't count");
+    w.Heard(3, 5);
+    frames(3, 1);
+    w.Heard(3, kNatural);
+    Check(frames(3, 1) == kNatural && said() == "3:255 3:1 ", "when the other leaves it is one's own, and told");
+    w.Heard(kNoClimate, 2);
+    Check(frames(3, 1) == 2 && frames(4, 1) == 2 && frames(kNoClimate, 1) == kNatural && frames(3, 1) == 2,
+          "for all regions, wherever one goes, but not inside");
+    said();
+    w.Joined();
+    online = false;
+    frames(3, 1);
+    online = true;
+    Check(said().empty() && frames(3, 1) == kNatural && said() == "3:255 3:1 ", "what couldn't be told is told later");
+}
+
 // The example of the ServerSDK, played by two.
 static void Game(const std::filesystem::path& home, const char* plugins) {
     std::filesystem::create_directories(home / "plugins" / "HideAndSeek");
@@ -911,6 +1035,7 @@ static void Game(const std::filesystem::path& home, const char* plugins) {
     std::ofstream(home / "plugins" / "HideAndSeek" / "config.cfg") << "SecondsBetween = 5\nSecondsToHide = 5\nSecondsToSeek = 60\n";
     ServerSetup setup;
     setup.port = 0;
+    setup.pvp = false;    // the game switches it on
     Running s(setup, home / "plugins");
     Check(s.Said("plugin HideAndSeek 1.0"), "the example is loaded");
     Playing a(s.server->Port(), "Zelda");
@@ -1019,6 +1144,7 @@ static void Hashes() {
     Check(none, "names that lead out of the folder are refused");
 }
 
+static void NotNow(const std::filesystem::path& home);
 static ServerSetup Keeping(const std::filesystem::path& home, uint16_t port = 0) {
     ServerSetup s;
     s.port = port;
@@ -1097,16 +1223,28 @@ static void Saves(const std::filesystem::path& home) {
         Check(Until([&] { return store.Look(&Store::kept) == 3; }), "the next one is");
         const Accounts all(home / "players");
         const auto at = home / "players" / "zelda+";
-        const SaveFiles before = all.Load("Zelda");
+        const auto load = [&] { SaveFiles f; return all.Load("Zelda", f) ? f : SaveFiles{}; };
+        const SaveFiles before = load();
         Check(before.size() == 3 && before.at("option.sav") == "drums" && before.at("0/game_data.sav") == big && !before.contains("cheat.sav"),
               "what hasn't changed is still there");
         std::filesystem::rename(at / "save", at / "save.old");
         std::filesystem::create_directories(at / "save.new");
         std::ofstream(at / "save.new" / "option.sav") << "half";
-        Check(all.Load("Zelda") == before, "stopped in the middle of a change, the server goes back to the old save as a whole");
-        Check(all.Keep("Zelda", {{"option.sav", "end"}}) && all.Load("Zelda").size() == 3 && !std::filesystem::exists(at / "save.old") &&
+        Check(load() == before, "stopped in the middle of a change, the server goes back to the old save as a whole");
+        using Kept = Accounts::Kept;
+        Check(all.Keep("Zelda", {{"option.sav", "end"}}) == Kept::Yes && load().size() == 3 && !std::filesystem::exists(at / "save.old") &&
                   !std::filesystem::exists(at / "save.new"),
               "and leaves nothing lying about");
+        SaveFiles much;
+        for (char c = '0'; c < '8'; ++c) much[std::string(1, c) + "/big.sav"] = std::string(kMaxSaveFile, c);
+        const SaveFiles sound = load();
+        Check(all.Keep("Zelda", much) == Kept::NoRoom && load() == sound, "nobody can fill the disk: what is too much for one player isn't kept");
+        for (int i = 0; i < 10; ++i) store.Write((std::to_string(i) + "/big.sav").c_str(), std::string(1500 * 1024, 'b'));
+        Until([&] { return store.Look(&Store::kept) == 4; });
+        for (int i = 0; i < 10; ++i) store.Write((std::to_string(i) + "/more.sav").c_str(), std::string(1500 * 1024, 'b'));
+        Until([&] { return store.Look(&Store::kept) == 5; });
+        store.Write("9/last.sav", std::string(3 * 1024 * 1024, 'b'));
+        Check(Until([&] { return a.Shown("more than the server keeps"); }), "and they are told");
     }
     {
         Running s(Keeping(home, port));
@@ -1168,6 +1306,90 @@ static void Saves(const std::filesystem::path& home) {
         Playing a(s.server->Port(), "Impa", "x");
         Check(Until([&] { return a.client.Now() == State::Refused; }) && a.Shown("this mod can't do that"), "a mod without saves isn't let into such a server");
     }
+    NotNow(home / "later");
+}
+
+// Refused, but not for good.
+static void NotNow(const std::filesystem::path& home) {
+    std::filesystem::create_directories(home);
+    for (const bool keeps : {false, true}) {
+        ServerSetup setup = Keeping(home);
+        setup.allowClientSaves = !keeps;
+        setup.mostPlayers = 1;
+        Running s(setup);
+        Cable cable(s.server->Port());
+        Store store, other;
+        Playing a(cable.port, "Zelda", keeps ? "Triforce 1" : "", &store);
+        Until([&] { return a.client.Now() == State::Online && (!keeps || store.Look(&Store::ready)); });
+        cable.pulled = true;
+        Until([&] { return s.players == 0; });
+        {
+            Playing b(s.server->Port(), "Sidon", "x", &other);
+            Until([&] { return b.client.Now() == State::Online; });
+            Playing c(s.server->Port(), "Impa", "y", &other);
+            Check(Until([&] { return c.client.Now() == State::Refused; }) && c.Shown("The server is full") && !c.Shown("Trying"),
+                  keeps ? "at the join screen a full server doesn't ask for the password again" : "at the join screen one is told that the server is full");
+            cable.pulled = false;
+            Check(Until([&] { return a.Shown("The server is full\nTrying to get in again"); }), "whoever has lost their place to another is told, too");
+            store.Write("option.sav", "waits");
+            net::Sleep(500);
+            std::lock_guard g(a.lock);
+            Check(a.shown.find("full") == a.shown.rfind("full"), "once");
+        }
+        Check(Until([&] { return a.client.Now() == State::Online && (!keeps || store.Look(&Store::kept) == 1); }),
+              keeps ? "and comes back when there is room, with the save that was waiting" : "and comes back when there is room");
+        const uint32_t number = a.client.Number();
+        Playing twice(s.server->Port(), "zelda", keeps ? "Triforce 1" : "", &other);
+        Check(Until([&] { return a.client.Now() == State::Refused; }) && number && a.Shown("You have joined from somewhere else") &&
+                  a.Shown(keeps ? "NOTHING IS SAVED ANY MORE" : "You are alone now"),
+              "but not when they themself have come from elsewhere: then they know that it is over");
+    }
+    {
+        Running s(Keeping(home));
+        const uint16_t p = s.server->Port();
+        const auto save = home / "players" / "zelda+" / "save";
+        std::filesystem::rename(save, home / "aside");
+        std::ofstream(save) << "no folder";
+        {
+            Store store;
+            Playing a(p, "Zelda", "Triforce 1", &store);
+            Check(Until([&] { return a.client.Now() == State::Refused; }) && a.Shown("can't be read") && !store.Look(&Store::ready) &&
+                      s.Said("CAN'T READ the save of Zelda"),
+                  "who has a save that can't be read isn't let in, and doesn't begin with nothing");
+        }
+        std::filesystem::remove(save);
+        std::filesystem::rename(home / "aside", save);
+        std::ofstream(save / "big.sav") << std::string(kMaxSaveFile + 1, 'x');
+        SaveFiles f;
+        const Accounts all(home / "players");
+        Check(!all.Load("Zelda", f), "nor with a part of it");
+        std::filesystem::remove(save / "big.sav");
+        Check(all.Load("Zelda", f) && f.at("option.sav") == "waits" && all.Load("Nobody", f) && f.empty(), "then it is there again; a new player has none");
+    }
+    {
+        Running s(Keeping(home));
+        Cable cable(s.server->Port());
+        cable.slow = true;    // the save takes a few seconds, and nothing from the server for 600 ms means that it is gone
+        Store store, other;
+        Playing a(cable.port, "Impa", "y", &store), b(s.server->Port(), "Sidon", "x", &other);
+        Until([&] { return a.client.Now() == State::Online && b.client.Now() == State::Online && store.Look(&Store::ready); });
+        a.client.At(At("MainField", 1));
+        Until([&] { return See(b.client, "Impa").place.x == 1; });
+        store.Write("0/game_data.sav", std::string(1 << 19, 's'));
+        const uint64_t from = net::Milliseconds();
+        int seen = 0;
+        float last = 1;
+        for (float x = 2; !store.Look(&Store::kept) && net::Milliseconds() - from < 20000; ++x) {
+            a.client.At(At("MainField", x));
+            net::Sleep(100);
+            const float now = See(b.client, "Impa").place.x;
+            seen += now != last;
+            last = now;
+        }
+        Check(store.Look(&Store::kept) == 1 && net::Milliseconds() - from > 1200 && !a.Shown("Connection lost"),
+              "a save over a slow line arrives, however long it takes");
+        Check(seen > 5, "and the others see the player move meanwhile");
+    }
 }
 
 // ---- settings and plugins --------------------------------------------------
@@ -1218,6 +1440,39 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Check(c.Text("ToOthers", "?") == "{player} has joined", "its missing settings were added to its file");
     }
     {
+        std::filesystem::create_directories(home / "more");
+        std::filesystem::copy_file(std::filesystem::path(plugins) / kCommands, home / "more" / kCommands);
+        Running s(ServerSetup{.port = 0}, home / "more");
+        Playing a(s.server->Port(), "Navi");
+        Until([&] { return a.Heard("rules"); });
+        const auto ask = [&](const char* what, const std::string& with, const char* answer) {
+            {
+                std::lock_guard g(a.lock);
+                a.addon.clear();
+            }
+            a.client.SendAddon(what, with.data(), with.size());
+            return Until([&] {
+                std::lock_guard g(a.lock);
+                return !a.addon.empty();
+            }) && a.addon == std::string(what) + ":" + answer;
+        };
+        Check(ask("warp", "5", "0"), "a plugin can't take somewhere who isn't in the world yet");
+        a.client.At(At("MainField", 1));
+        net::Sleep(200);
+        Check(ask("warp", "77", "1") && Until([&] { return a.Heard("warp MainField 77;"); }), "but whoever is, on the map they are on");
+        Check(ask("warp", "nan", "0") && ask("warp", "1e30", "0") && ask("warp_elsewhere", "5", "0") && a.Times("warp") == 1,
+              "and learns that a place doesn't exist or is on another map");
+        Check(ask("hour", "21.5", "21") && Until([&] { return a.Heard("time 21 1;"); }), "it sets the time and asks for it");
+        Check(ask("weather", "2", "done") && Until([&] { return a.Heard("weather 255 2;"); }) && ask("weather", "-1", "done") &&
+                  Until([&] { return a.Heard("weather 255 255;"); }),
+              "makes it rain, and stop");
+        Check(ask("rule_off", "PvP", "1") && Until([&] { return a.Heard("now 28;"); }) && ask("rule_off", "Nonsense", "0"), "changes a rule");
+        Check(ask("say", std::string(400, 'a'), "done") && a.Shown(std::string(255, 'a').c_str()) && !a.Shown(std::string(256, 'a').c_str()),
+              "says what fits");
+        a.client.SendAddon("kick", "Enough", 6);
+        Check(Until([&] { return a.client.Now() == State::Refused; }) && a.Shown("Enough"), "and sends someone away");
+    }
+    {
         Strict strict;
         ServerSetup setup;
         setup.port = 0;
@@ -1232,6 +1487,14 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Check(!See(b.client, "Navi").placed, "and hide a move");
         a.client.At(At("MainField", 50));
         Check(Until([&] { return See(b.client, "Navi").place.x == 50; }), "while others pass");
+        a.client.At(At("MainField", 201));
+        Check(Until([&] { return !See(b.client, "Navi").placed; }), "whoever is hidden after they were seen is gone for the others");
+        b.client.At(At("MainField", 60));
+        b.client.WarpTo(a.client.Number());
+        Check(Until([&] { return b.Shown("Nobody knows where Navi is"); }) && See(a.client, "Tatl").place.x == 60,
+              "nobody can go to them, but they see the others");
+        a.client.At(At("MainField", 51));
+        Check(Until([&] { return See(b.client, "Navi").place.x == 51; }), "until they may be seen again");
         a.client.SendAddon("rando", "hi", 2);
         Check(Until([&] {
                   std::lock_guard g(a.lock);
@@ -1309,6 +1572,7 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
     std::filesystem::create_directories(home);
     if (part == "messages") {
         Messages();
+        Helpers();
         Hashes();
     } else if (part == "joining") Joining();
     else if (part == "world") World();
@@ -1321,6 +1585,7 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
     } else if (part == "fights") Fights();
     else if (part == "together") {
         Names();
+        WeatherHere();
         TimeAndWeather();
     } else if (part == "game") Game(home, argv[2]);
     else if (part == "saves") Saves(home);

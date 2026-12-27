@@ -1,6 +1,7 @@
 // An example of a game: hide and seek. One player seeks, a hit with a weapon finds. No names are shown, nobody can be looked up, and nobody is hurt.
 //
-// It starts by itself as soon as enough players are there. Its settings are in plugins/HideAndSeek/config.cfg.
+// It starts by itself as soon as enough players are there. Its settings are in plugins/HideAndSeek/config.cfg. It switches PvP on: without that no hit
+// reaches anyone.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -101,6 +102,7 @@ MP_PLUGIN int MpPluginLoad(const MpServer* server, MpPlugin* plugin) {
     plugin->hurting = Hurting;
     plugin->joined = Joined;
     plugin->left = Left;
+    server->set_rule("PvP", 1);                            // whatever server.cfg says. Without it `hurting` is never called
     server->setting(plugin->self, "Players", "2");         // so that the file is there before anyone comes
     g_Left = 1000 * Seconds("SecondsBetween", "20");
     Seconds("SecondsToHide", "60");

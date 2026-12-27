@@ -21,7 +21,7 @@ struct Server::Peer {
     Account account{};                                     // while it logs in
     bool known = false;
     uint8_t nonce[kNonce] = {};
-    bool placed = false;
+    bool placed = false, hidden = false;                   // hidden: a plugin doesn't want the others to see where they are
     Place place{};
     std::string pose;
     bool dressed = false;

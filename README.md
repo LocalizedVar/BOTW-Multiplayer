@@ -25,7 +25,7 @@ It is the plain game. The randomizer is to become a plugin of the server later.
 | `mod/` | The mod: join screen, console, other players, time, weather and going to each other (`together`), shared chests and world (`shared_world`, with `enemies`, `loose` for things that lie around, and `news` for what waits for the game), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
 | `server/` | The server, in C++, for Windows and Linux. `linux/SETUP.md`: how to run it on a Linux machine |
 | `ServerSDK/` | What a plugin for the server needs: `plugin.h`, two examples, a script that builds one, and how it is done |
-| `tests/` | `net_test`: the real client against the real server. `mod_test`: parts of the mod that need no game. All at once, on GitHub too (without the mod) |
+| `tests/` | `net_test`: the real client against the real server. `mod_test`: the mod's saves, `shared_world_test`: its shared world, both with an imitated game. All at once, on GitHub too (without the mod) |
 | `tools/` | What makes files of the mod from the game's own. The game's files themselves are not in here |
 
 ## Building and testing
@@ -48,6 +48,7 @@ Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
 `sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
+Spaces before and after a value don't count, so a password that begins or ends with one has to be typed in the game.
 
 **The console**: hold D-Pad down and press A. It has *Skip cutscenes* (Off, On, All: also the three the game never lets one skip), *Instant text* and *Text goes on by itself*, which stops
 where there is something to choose. All are off at first, are only for this player, and are kept in `settings.txt` next to `connect.txt`. It also shows what the server allows, and who is here, how far away and in which direction.
@@ -85,7 +86,7 @@ A server that was there before gets the new settings added to its file with thes
 -   **With `AllowClientSaves = true` this goes into the players' own saves.** A chest someone else has emptied stays empty there, also when they play alone later.
 -   The server keeps them in `chests.txt`: chest, what was in it, who opened it. Delete the file (while the server is off) to begin anew; delete a line for one chest.
 -   Others see it when the opener closes the box that tells what was in it. An opened chest is gone when one comes back to that place: the game does that by itself.
--   Two at the same chest: the server says who was first. The other finds it empty.
+-   Two at the same chest: the server says who was first. The other finds it empty. One whose content isn't shared stays closed and full for the other.
 
 **`SharedWorld`**:
 
@@ -94,8 +95,9 @@ A server that was there before gets the new settings added to its file with thes
     its things once, for all.
 -   What a player drops from the inventory, puts down or throws can be taken by anyone, a weapon with the hits it has left. It lies there for 20 minutes, and at most 300 things lie around on the whole server: whoever drops very much pushes out their own first.
 -   The server forgets what is gone after 168 minutes, as a blood moon would, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
--   Not shared: bosses at all, Taluses and Moldugas as they move (their end is), enemies that appear at random at night, animals.
--   Two who take the same thing within the time of their connection may both get it. For chests that can't happen.
+-   Not shared: bosses at all, Taluses and Moldugas as they move (their end is), enemies that appear at random at night, animals except insects.
+-   Two who take the same thing within the time of their connection may both get it. With chests that is rare: the mod asks the server first, but opens the chest
+    all the same if there is no answer within 1.5 seconds, or no connection. Better twice than never.
 
 **`PvP`**: a third of the weapon's power, less a third of the armour's, a quarter heart at least; a shield held towards the attacker stops it. Swords, spears and arrows count, bombs and runes don't.
 
@@ -103,7 +105,8 @@ A server that was there before gets the new settings added to its file with thes
 for all: the others get a line on the screen, and their night passes as if they had waited, too. During talks and cutscenes a clock stays as the game wants it, and at the
 beginning of a new game, on the Great Plateau, the game itself doesn't let it get later than 11:00. **The time is saved with everyone's own save.** Blood moons aren't shared: each game has its own.
 
-**`SharedWeather`**: the game rolls dice for each of its 20 climates. The player who has been in one for longest decides for all others there. Who is in another climate has other weather.
+**`SharedWeather`**: the game rolls dice for each of its 20 climates. The player who came into one first decides for all others there; when they leave it,
+it is whoever of the others joined the server first. Who is in another climate has other weather.
 
 **`AllowClientSaves = true`**: everyone uses the saves of their own game, whatever is in them. The server keeps nothing, and there are no passwords.
 
@@ -111,10 +114,15 @@ beginning of a new game, on the Great Plateau, the game itself doesn't let it ge
 server and sends back what it writes. The player's own saves are neither read nor written.
 
 -   They are in `players\<name>+\`: `account.txt` and `save\`. To let someone choose a new password, delete their `account.txt`; the save stays.
--   While playing, the files are in `sd:/BOTW Multiplayer/session/`. If the server is away, saves are sent when it is back. **If the game is closed before that, the server doesn't have
-    them**; that session's folder is left alone until the next but one.
--   The password never crosses the network, and the server only has a salted value that can't be used to log in. All else is sent as it is, without encryption.
+-   While playing, the files are in `sd:/BOTW Multiplayer/session/`. If the server is away, saves are sent when it is back. The mod tries to
+    get in again for as long as that can help, also when the server is full by then; if it gives up, it says that nothing is saved any more. **If the game is closed before that, the
+    server doesn't have them**; that session's folder is left alone until the next but one.
+-   The password itself never crosses the network, and what the server has on its disk isn't enough to log in. **But nothing is encrypted**: whoever can listen on the way can try out
+    passwords against a login they have heard, and whoever has heard a player's first login and a later one can log in as them. Over the internet use a VPN (WireGuard, Tailscale), and
+    in any case a password that is used nowhere else.
 -   Five wrong passwords from one address: it has to wait a minute.
+-   The server keeps up to 32 MB for each player, about three times what the game has room for.
+-   If a save can't be read, because a file is open elsewhere or damaged, the player isn't let in and the server says so. Else they would begin with nothing, and write over what there is.
 
 The server doesn't check for cheating. A plugin can: see `moved`, `saving` and `kick`.
 
@@ -145,6 +153,7 @@ What was looked at with two real games was version 0.3.0 or older; what is new i
     an enemy hit and led by the other, a barrel and an enemy removed by the other, a blow received. 1.8.1 is built the same as 1.8.2, but wasn't tried.
 -   New in 0.4.0, in the same four versions: names in the colour of a team and hidden ones, rain for all and back to the game's own weather, the server's time, a night that passes because the
     other waited, the list of players, the way to one 420 m away, and going there.
+-   Only in 1.9.0: coming back to a server that has become full meanwhile, with a save made while the connection was cut; it arrived as soon as there was room again.
 -   Only in 1.9.0: an apple taken while the connection was cut, told to the server afterwards; a server that keeps the saves: loading from there, saving, saving while the
     connection was cut, and the player's own save files unchanged.
 -   Version 1.0.0 sometimes stops while starting in Eden, also without a mod. Start it again.
@@ -156,7 +165,7 @@ each other one within 250 m in the same place; the server leaves it out for the 
 
 -   What isn't clothes or one of the three weapons: paraglider, horses, runes, arrows, torches and branches held as weapons, things carried. A gliding player hangs from nothing.
 -   The face doesn't move with the player's. Others can't be touched, and enemies only see the player in whose game they are.
--   Animals, bosses, blood moons, and enemies that appear at random: every game has its own.
+-   Animals (but insects), bosses, blood moons, and enemies that appear at random: every game has its own.
 -   Bombs and runes don't hurt other players.
 -   Who drops something and then loads an older save has it again, and the others can still take the first.
 -   The opening scene of a new game can't be skipped: the game doesn't treat it as one that can.

@@ -47,8 +47,9 @@ typedef struct MpServer {                                   /* what a plugin can
     int (*players)(uint32_t* numbers, int most);            /* who is there; returns how many */
     const char* (*player_name)(uint32_t player);            /* null if there is none */
     int (*player_place)(uint32_t player, MpPlace* out);     /* 0: not in the world yet */
-    void (*say)(uint32_t player, const char* text);         /* on the player's screen; 0: everyone's */
-    void (*kick)(uint32_t player, const char* why);
+    /* on the player's screen; 0: everyone's. Here and in `kick` at most 255 bytes, the rest is cut off */
+    void (*say)(uint32_t player, const char* text);
+    void (*kick)(uint32_t player, const char* why);         /* they can come back, unless `joining` says no */
     /* to a mod on the player's side; 0: everyone. At most 16000 bytes */
     void (*send)(uint32_t player, const char* channel, const void* data, uint32_t size);
 
@@ -57,16 +58,18 @@ typedef struct MpServer {                                   /* what a plugin can
     void (*show_name)(uint32_t of, uint32_t to, int shown); /* above their head. Without effect while the rule NameTags is off */
     /* where they are, when they aren't near. 0 also means that nobody can go to them. Without effect while the rule FindPlayers is off */
     void (*let_find)(uint32_t of, uint32_t to, int may);
-    /* takes them there, with x, y, z on the map they are on: another map isn't possible. 0: they aren't in the world yet. No answer comes
-     * whether it worked: it doesn't in a cutscene, for example. See `player_place` a few seconds later */
+    /* takes them there. Only on the map they are on: `map` may stay empty. 0: they aren't in the world yet, are on another map, or no place
+     * has such numbers. 1 doesn't mean that it worked: it doesn't in a cutscene, for example. See `player_place` a few seconds later */
     int (*warp)(uint32_t player, const MpPlace* to);
     /* 1 to MP_MOST_TEAMS, each has its colour; 0: none. Players of one team can't hurt each other, unless the rule FriendlyFire is on */
     void (*set_team)(uint32_t player, int team);
     int (*team)(uint32_t player);
     float (*hour)(void);                                    /* 13.5 is half past one. An hour takes a minute */
-    /* passed: 1 = as if everyone had waited until then, so that a day ends at midnight; 0 = only the clock. To stop it, set it again and again */
+    /* passed: 1 = as if everyone had waited until then, so that a day ends at midnight; 0 = only the clock. To stop it, set it again and again.
+     * The players only hear of it while the rule SharedTime is on */
     void (*set_hour)(float hour, int passed);
-    void (*set_weather)(int weather);                       /* for everyone, everywhere; see above */
+    /* for everyone, everywhere; see above. Without effect while the rule SharedWeather is off */
+    void (*set_weather)(int weather);
     /* "PvP", "PvPSlowTime", "FriendlyFire", "NameTags", "FindPlayers", "WarpToPlayers", "SharedTime", "SharedWeather": as in server.cfg, until the
      * server ends. 0: there is no such one, or it can't change while playing */
     int (*set_rule)(const char* name, int on);
@@ -81,7 +84,7 @@ typedef struct MpPlugin {                                   /* what a plugin wan
     int (*joining)(const char* player, const char* address, char* why, int size);          /* 0: don't let them in, `why` is what they are told */
     void (*joined)(uint32_t player);
     void (*left)(uint32_t player);
-    int (*moved)(uint32_t player, const MpPlace* place);    /* 0: others don't get to see it */
+    int (*moved)(uint32_t player, const MpPlace* place);    /* 0: the others don't see the player any more, until it is 1 again */
     void (*message)(uint32_t player, const char* channel, const void* data, uint32_t size);
     /* a save file, only without AllowClientSaves. 0: don't keep any of this save; the player is told */
     int (*saving)(uint32_t player, const char* file, const void* data, uint32_t size);

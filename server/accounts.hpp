@@ -19,13 +19,17 @@ public:
     explicit Accounts(std::filesystem::path folder) : m_Folder(std::move(folder)) {}
     bool Find(const std::string& player, Account& out) const;
     bool Add(const std::string& player, const Account& account) const;                     // false: it exists, or can't be written
-    SaveFiles Load(const std::string& player) const;
-    bool Keep(const std::string& player, const SaveFiles& changed) const;                  // all of them or none
+    // False: there is a save, but it can't be read as a whole. Whoever got only a part of it would write over the rest.
+    bool Load(const std::string& player, SaveFiles& out) const;
+    // All of them or none. NoRoom: with these it would be more than one player may have.
+    enum class Kept : uint8_t { Yes, NoRoom, Failed };
+    Kept Keep(const std::string& player, const SaveFiles& changed) const;
+    static constexpr size_t kMostKept = 32 * 1024 * 1024;  // of one player. All the saves the game has room for are about 10 MB
     static void Random(void* to, size_t size);
 
 private:
     std::filesystem::path Of(const std::string& player) const;
-    static void Repair(const std::filesystem::path& player);                               // after a change of folders that wasn't finished
+    static bool Repair(const std::filesystem::path& player);               // after a change of folders that wasn't finished. False: it still isn't
     std::filesystem::path m_Folder;
 };
 

@@ -18,6 +18,7 @@ constexpr size_t kMostSaved = 16 * 1024 * 1024;            // of one player, in 
 constexpr float kInSight = 250;                            // metres: further away nobody sees how someone stands
 constexpr uint64_t kClaimMs = 30000;                       // to open a chest once one has begun
 constexpr size_t kMostGone = 8000;                         // things of the map: half a megabyte for a player who joins
+constexpr size_t kGoneAtOnce = 500;                        // so many make room when that is full: looking for the oldest takes a while
 constexpr uint64_t kGoneMs = 168 * 60000;                  // between two blood moons, when the game puts them back
 constexpr uint64_t kMobMs = 1500, kHitMs = 6000;           // without a word an enemy is free; who has hit it keeps it that long
 constexpr size_t kMostMobs = 4000;
@@ -30,6 +31,14 @@ constexpr uint64_t kWrongMs = 60000;
 constexpr int kMostNew = 10;                               // new players from one address in an hour: each gets a folder
 constexpr uint64_t kNewMs = 60 * 60000;
 constexpr size_t kMostKnocking = 8;                        // connections from one address that aren't in yet
+
+// Of a table with `who`: whoever has most in it. They are the first to lose something when it is full.
+template <class M> uint32_t Busiest(const M& all) {
+    std::map<uint32_t, size_t> count;
+    for (const auto& [number, one] : all) ++count[one.who];
+    return std::max_element(count.begin(), count.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+}
+static_assert(std::size(known::kChests) <= kMaxChests);    // only these are taken, so the mod has room for all of them
 
 }  // namespace
 
@@ -62,7 +71,7 @@ Server::~Server() {
 
 std::vector<uint32_t> Server::Numbers() const {
     std::vector<uint32_t> all;
-    for (const auto& p : m_Peers) if (p && p->number && !p->leaving) all.push_back(p->number);
+    for (const auto& p : m_Peers) if (IsIn(p)) all.push_back(p->number);
     return all;
 }
 
@@ -173,9 +182,9 @@ bool Server::Read(Peer& p) {
     return !p.in.Broken();
 }
 
-bool Server::Refuse(Peer& p, const std::string& why) {
+bool Server::Refuse(Peer& p, const std::string& why, Again again) {
     Writer m(Kind::Refused);
-    m.Text(why.c_str());
+    m.Text(why.c_str()).U8(again);
     p.sending = false;
     Send(p, m);
     p.leaving = true;
@@ -201,7 +210,8 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
             const bool good = fields.Where(at);
             const uint8_t* pose = fields.Rest(size);
             if (!good || size > kMaxPose) return false;
-            if (!m_Events->Moved(p.number, at) || p.leaving) return true;
+            p.hidden = !m_Events->Moved(p.number, at);
+            if (p.leaving) return true;
             p.place = at;
             p.placed = true;
             p.pose.assign(reinterpret_cast<const char*>(pose), size);
@@ -256,7 +266,7 @@ bool Server::TakeHello(Peer& p, Kind kind, Reader& fields) {
     p.player = player;
     m_Setup.say(p.player + " knocks from " + p.from + " with " + project);
     if (m_Setup.allowClientSaves) return LetIn(p);
-    if (TooManyWrong(p.from)) return Refuse(p, "Too many wrong passwords. Wait a minute.");
+    if (TooManyWrong(p.from)) return Refuse(p, "Too many wrong passwords. Wait a minute.", kLater);
     p.known = m_Accounts.Find(p.player, p.account);
     if (!p.known) { Accounts::Random(p.account.salt, kSalt); p.account.rounds = kRounds; }
     Accounts::Random(p.nonce, kNonce);
@@ -277,9 +287,9 @@ bool Server::TakeLogin(Peer& p, Kind kind, Reader& fields) {
     if (kind == Kind::Register && !p.known) {
         fields.Bytes(p.account.stored.b, 32);
         if (!fields.Done()) return false;
-        Wrong& made = m_New[p.from];
+        Wrong& made = m_New.try_emplace(p.from, Wrong{0, Now()}).first->second;
         if (Now() - made.last > kNewMs) made = {0, Now()};
-        if (made.times >= kMostNew) return Refuse(p, "Too many new players from your address. Try again in an hour.");
+        if (made.times >= kMostNew) return Refuse(p, "Too many new players from your address. Try again in an hour.", kLater);
         ++made.times;
         if (!m_Accounts.Add(p.player, p.account)) return Refuse(p, "This name can't be used. Ask the server's owner.");
         m_Setup.say(p.player + " is new here");
@@ -291,25 +301,29 @@ bool Server::TakeLogin(Peer& p, Kind kind, Reader& fields) {
     fields.Bytes(client, kNonce);
     fields.Bytes(proof.b, 32);
     if (!fields.Done()) return false;
-    if (TooManyWrong(p.from)) return Refuse(p, "Too many wrong passwords. Wait a minute.");       // again: others may have been waiting with it
+    if (TooManyWrong(p.from)) return Refuse(p, "Too many wrong passwords. Wait a minute.", kLater);        // again: others may have been waiting with it
     if (Proves(proof, p.account.stored, p.player.c_str(), p.nonce, client)) { m_Wrong.erase(p.from); return LetIn(p); }
     if (m_Wrong.size() > 10000) m_Wrong.clear();
     Wrong& w = m_Wrong[p.from];
     ++w.times;
     w.last = Now();
-    return Refuse(p, "Wrong password for " + p.player);
+    return Refuse(p, "Wrong password for " + p.player, kOtherPassword);
 }
 
 bool Server::LetIn(Peer& p) {
     // The same player again: the old connection may be dead without the server knowing. With a password it is surely them.
     for (const auto& other : m_Peers) {
-        if (!other || !other->number || other->leaving || !SameName(other->player, p.player)) continue;
-        if (m_Setup.allowClientSaves && other->from != p.from) return Refuse(p, "Someone here is already called " + p.player);
+        if (!IsIn(other) || !SameName(other->player, p.player)) continue;
+        if (m_Setup.allowClientSaves && other->from != p.from) return Refuse(p, "Someone here is already called " + p.player, kLater);
         Refuse(*other, "You have joined from somewhere else");
     }
-    if (Players() >= m_Setup.mostPlayers) return Refuse(p, "The server is full");
+    if (Players() >= m_Setup.mostPlayers) return Refuse(p, "The server is full", kLater);
     std::string why = "The server doesn't let you in";
     if (!m_Events->Joining(p.player, p.from, why)) return Refuse(p, why);
+    if (!m_Setup.allowClientSaves && !m_Accounts.Load(p.player, p.toSend)) {
+        m_Setup.say("CAN'T READ the save of " + p.player + ". Is one of its files open somewhere, or damaged?");
+        return Refuse(p, "Your save can't be read at the moment. Tell the server's owner", kLater);
+    }
 
     p.number = m_NextNumber++;
     p.step = Peer::kIn;
@@ -319,12 +333,12 @@ bool Server::LetIn(Peer& p) {
     Writer rules(Kind::Rules);
     rules.U8(RuleBits()).U32(m_World);
     Send(p, rules);
-    if (!m_Setup.allowClientSaves) { p.toSend = m_Accounts.Load(p.player); p.sending = true; }
+    p.sending = !m_Setup.allowClientSaves;
     Writer joined(Kind::Joined);
     joined.U32(p.number).Text(p.player.c_str());
     SendAll(0, joined, &p);
     for (const auto& other : m_Peers) {
-        if (!other || !other->number || other->leaving || other.get() == &p) continue;
+        if (!IsIn(other) || other.get() == &p) continue;
         Writer m(Kind::Joined);
         m.U32(other->number).Text(other->player.c_str());
         Send(p, m);
@@ -336,10 +350,10 @@ bool Server::LetIn(Peer& p) {
     }
     Introduce(p);
     // Not those they have opened themself: with an older save these are closed again, and what is in them is theirs.
-    for (const auto& [name, chest] : m_Chests) if (!SameName(chest.who, p.player)) SendChest(p, name);
-    for (const auto& [name, when] : m_Gone) {
+    for (const auto& [number, chest] : m_Chests) if (!SameName(chest.who, p.player)) SendChest(p, chest);
+    for (const auto& [number, thing] : m_Gone) {
         Writer m(Kind::Gone);
-        m.Text(name.c_str()).U32(0);
+        m.Text(thing.name.c_str()).U32(0);
         Send(p, m);
     }
     for (const auto& [number, l] : m_Loose) {
@@ -368,7 +382,7 @@ void Server::ReadChests() {
             ++bad;
             continue;
         }
-        m_Chests.try_emplace(name, item == "-" ? "" : item, who);
+        m_Chests.try_emplace(NumberAtEnd(name.c_str()), name, item == "-" ? "" : item, who);
     }
     in.clear();
     if (in.is_open() && in.seekg(-1, std::ios::end) && in.get() != '\n') std::ofstream(m_Setup.chests, std::ios::app) << '\n';      // cut off by an editor
@@ -381,33 +395,33 @@ bool Server::Shares(const std::string& item) const {
     return m_Setup.sharedProgression || (item != "Obj_Maracas" && item != "Obj_Armor_115_Head");
 }
 
-void Server::SendChest(Peer& p, const std::string& name) {
-    const Chest& c = m_Chests[name];
+void Server::SendChest(Peer& p, const Chest& c) {
     if (!Shares(c.item)) return;
     Writer m(Kind::Opened);
-    m.Text(name.c_str()).Text(m_Setup.sharedProgression ? c.item.c_str() : "").Text(c.who.c_str());
+    m.Text(c.name.c_str()).Text(m_Setup.sharedProgression ? c.item.c_str() : "").Text(c.who.c_str());
     Send(p, m);
 }
 
 bool Server::TakeChest(Peer& p, Reader& fields) {
     char name[kMaxChest], item[kMaxThing];
     if (!fields.Name(name) || !fields.Name(item) || !fields.Done() || !GoodChest(name) || !GoodItem(item)) return false;
-    if (!known::Chest(NumberAtEnd(name))) { m_Setup.say(p.player + " names a chest that the game doesn't have: " + name); return true; }
+    const uint32_t number = NumberAtEnd(name);
+    if (!known::Chest(number)) { m_Setup.say(p.player + " names a chest that the game doesn't have: " + name); return true; }
     if (!known::Item(item)) {                              // would go into the others' saves
         if (item[0]) m_Setup.say(p.player + " names something that is in no chest: " + item);
         item[0] = 0;
     }
-    if (m_Chests.contains(name) || m_Chests.size() >= kMaxChests) return true;    // opened before, and everyone has been told
+    if (m_Chests.contains(number)) return true;            // opened before, and everyone has been told
     if (!m_Events->Opened(p.number, name, item) || p.leaving) return true;
-    m_Chests[name] = {item, p.player};
-    m_Claims.erase(name);
+    const Chest& chest = m_Chests[number] = {name, item, p.player};
+    m_Claims.erase(number);
     m_Setup.say(p.player + " opened " + name + (item[0] ? std::string(", ") + item : ""));
     if (!m_Setup.chests.empty()) {
         std::ofstream out(m_Setup.chests, std::ios::app);
         out << name << ' ' << (item[0] ? item : "-") << ' ' << p.player << std::endl;
         if (!out) m_Setup.say("CAN'T WRITE " + Utf8(m_Setup.chests) + ". Is the disk full?");
     }
-    for (const auto& o : m_Peers) if (o && o->number && !o->leaving && o.get() != &p) SendChest(*o, name);
+    for (const auto& o : m_Peers) if (IsIn(o) && o.get() != &p) SendChest(*o, chest);
     return true;
 }
 
@@ -415,14 +429,17 @@ bool Server::TakeChest(Peer& p, Reader& fields) {
 // None of this is kept when the server ends: the saves have it.
 
 // Whoever begins first opens it. One who doesn't finish, because there was no room for what is in it, leaves it to the others after a while.
+// One that isn't shared is still closed for the others, and full.
 bool Server::TakeClaim(Peer& p, Reader& fields) {
     char name[kMaxChest];
     if (!fields.Name(name) || !fields.Done() || !GoodChest(name)) return false;
-    const auto chest = m_Chests.find(name);
-    const auto claim = m_Claims.find(name);
-    bool yours = chest == m_Chests.end() || SameName(chest->second.who, p.player);          // their own again, with an older save
+    const uint32_t number = NumberAtEnd(name);
+    const auto chest = m_Chests.find(number);
+    const auto claim = m_Claims.find(number);
+    // Their own again: with an older save.
+    bool yours = chest == m_Chests.end() || !Shares(chest->second.item) || SameName(chest->second.who, p.player);
     if (yours && claim != m_Claims.end()) yours = claim->second.who == p.number || !Find(claim->second.who) || Now() - claim->second.since > kClaimMs;
-    if (yours && (claim != m_Claims.end() || m_Claims.size() < kMaxChests)) m_Claims[name] = {p.number, Now()};
+    if (yours && known::Chest(number)) m_Claims[number] = {p.number, Now()};
     Writer m(Kind::Claim);
     m.Text(name).U8(yours);
     Send(p, m);
@@ -432,17 +449,30 @@ bool Server::TakeClaim(Peer& p, Reader& fields) {
 bool Server::TakeGone(Peer& p, Reader& fields) {
     char name[kMaxChest];
     if (!fields.Name(name) || !fields.Done() || !GoodThing(name)) return false;
-    if (!m_Setup.sharedWorld) return true;
-    if (m_Gone.contains(name) || m_Gone.size() < kMostGone) m_Gone[name] = Now();
+    const uint32_t number = NumberAtEnd(name);
+    if (!m_Setup.sharedWorld || !number) return true;
+    if (!m_Gone.contains(number) && m_Gone.size() >= kMostGone) MakeRoomForGone();
+    m_Gone[number] = {name, p.number, Now()};
     Writer m(Kind::Gone);
     m.Text(name).U32(p.number);
     SendAll(0, m, &p);                                     // also when it was gone before: then it had come back for them
     return true;
 }
 
+void Server::MakeRoomForGone() {                           // the oldest ones of whoever has taken most
+    const uint32_t most = Busiest(m_Gone);
+    std::vector<std::pair<uint64_t, uint32_t>> theirs;
+    for (const auto& [number, g] : m_Gone) if (g.who == most) theirs.emplace_back(g.since, number);
+    std::sort(theirs.begin(), theirs.end());
+    theirs.resize(std::min(theirs.size(), kGoneAtOnce));
+    for (const auto& [since, number] : theirs) m_Gone.erase(number);
+    m_Setup.say("Too much is gone in the world. Who comes later doesn't hear of the " + std::to_string(theirs.size()) + " oldest things that #" +
+                std::to_string(most) + " has taken");
+}
+
 void Server::SendNear(const Peer& p, Writer& message) {
     for (const auto& o : m_Peers)
-        if (o && o->number && !o->leaving && o.get() != &p && o->placed && p.placed && InSight(o->place, p.place)) Send(*o, message);
+        if (IsIn(o) && o.get() != &p && o->placed && p.placed && InSight(o->place, p.place)) Send(*o, message);
 }
 
 // An enemy is moved by one player's game, its owner's. Whoever tells of one that has no owner gets it. It changes hands
@@ -515,9 +545,7 @@ bool Server::TakeDrop(Peer& p, Reader& fields) {
     if (!m_Setup.sharedWorld) return true;
     for (const auto& [number, l] : m_Loose) if (l.who == p.number && l.theirs == theirs) return true;      // told twice
     if (m_Loose.size() >= kMaxLoose) {                    // the oldest one of whoever has dropped most makes room
-        std::map<uint32_t, size_t> count;
-        for (const auto& [number, l] : m_Loose) ++count[l.who];
-        const uint32_t most = std::max_element(count.begin(), count.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        const uint32_t most = Busiest(m_Loose);
         const auto goes = std::find_if(m_Loose.begin(), m_Loose.end(), [&](const auto& l) { return l.second.who == most; });
         Writer old(Kind::Taken);
         old.U32(goes->first).U32(0);
@@ -549,7 +577,7 @@ void Server::Forget() {
     m_Forgot = now;
     std::erase_if(m_New, [&](const auto& n) { return now - n.second.last > kNewMs; });
     std::erase_if(m_Claims, [&](const auto& c) { return now - c.second.since > kClaimMs; });
-    std::erase_if(m_Gone, [&](const auto& g) { return now - g.second > kGoneMs; });
+    std::erase_if(m_Gone, [&](const auto& g) { return now - g.second.since > kGoneMs; });
     std::erase_if(m_Mobs, [&](const auto& m) { return now - m.second.heard > 60000; });
     while (!m_Loose.empty() && now - m_Loose.begin()->second.since > kLooseMs) {
         Writer m(Kind::Taken);
@@ -620,18 +648,22 @@ bool Server::TakeSave(Peer& p, Kind kind, Reader& fields) {
     bool wanted = true;
     for (const auto& [name, content] : files) wanted = wanted && m_Events->Saving(p.number, name, content);
     if (p.leaving) return true;
-    const bool kept = wanted && m_Accounts.Keep(p.player, files);
-    if (kept) m_Setup.say(p.player + " saved, " + std::to_string(files.size()) + " files");
-    else if (wanted) m_Setup.say("CAN'T WRITE the save of " + p.player + ". Is the disk full?");
-    else m_Setup.say(p.player + "'s save was turned down by a plugin");
-    Writer m(kept ? Kind::SaveKept : Kind::SaveNotKept);
-    if (!kept) m.U8(wanted).Text(wanted ? "The server couldn't keep your save! It is sent again soon." : "The server doesn't want this save. It was not kept!");
+    using Kept = Accounts::Kept;
+    const Kept kept = wanted ? m_Accounts.Keep(p.player, files) : Kept::NoRoom;
+    if (kept == Kept::Yes) m_Setup.say(p.player + " saved, " + std::to_string(files.size()) + " files");
+    else if (kept == Kept::Failed) m_Setup.say("CAN'T WRITE the save of " + p.player + ". Is the disk full?");
+    else m_Setup.say(p.player + "'s save " + (wanted ? "is more than one player may have here" : "was turned down by a plugin"));
+    Writer m(kept == Kept::Yes ? Kind::SaveKept : Kind::SaveNotKept);
+    if (kept == Kept::Failed) m.U8(1).Text("The server couldn't keep your save! It is sent again soon.");
+    else if (kept == Kept::NoRoom)
+        m.U8(0).Text(wanted ? "Your saves are more than the server keeps for one player. This one was not kept!"
+                            : "The server doesn't want this save. It was not kept!");
     Send(p, m);
     return true;
 }
 
 void Server::SendAll(uint32_t to, Writer& message, const Peer* except) {
-    for (const auto& p : m_Peers) if (p && p->number && !p->leaving && p.get() != except && (!to || p->number == to)) Send(*p, message);
+    for (const auto& p : m_Peers) if (IsIn(p) && p.get() != except && (!to || p->number == to)) Send(*p, message);
 }
 
 void Server::Send(Peer& p, Writer& message) {

@@ -26,6 +26,7 @@ SDK_COMMIT = 'e88062f'                                     # raise it when the m
 SERVER = ['server/server.cpp', 'server/together.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
 TESTS = ['tests/net_test.cpp', 'client/client.cpp', 'client/network_pc.cpp', *SERVER]
 EXAMPLES = ['Welcome', 'HideAndSeek']                       # only the first comes with the server
+FOR_TESTS = ['Commands']
 LINUX = {'x86_64': 'x86_64-linux-gnu.2.28', 'arm64': 'aarch64-linux-gnu.2.28'}     # runs with this glibc and later: Debian 10, Ubuntu 20.04, RHEL 8
 ZIG_VERSION = '0.17.1'
 
@@ -51,8 +52,12 @@ def server():
     return visual_c(['server/main.cpp', *SERVER], os.path.join(out, 'BOTW-Multiplayer-Server.exe')) and plugin('Welcome', os.path.join(out, 'plugins'))
 
 
+def source_of(name):                                       # of a plugin: an example, or the one the tests need
+    return f'tests/{name}.cpp' if name in FOR_TESTS else f'ServerSDK/examples/{name}.cpp'
+
+
 def plugin(name, folder):
-    return visual_c([f'ServerSDK/examples/{name}.cpp'], os.path.join(folder, name + '.dll'), '/LD')
+    return visual_c([source_of(name)], os.path.join(folder, name + '.dll'), '/LD')
 
 
 def zig():
@@ -81,8 +86,8 @@ def linux():
             at = os.path.join(HERE, 'build', 'linux', machine)
             jobs += [ex.submit(linux_c, machine, ['server/main.cpp', *SERVER], os.path.join(at, 'BOTW-Multiplayer-Server')),
                      ex.submit(linux_c, machine, TESTS, os.path.join(at, 'tests', 'net_test'), '-Wno-missing-designated-field-initializers'),
-                     *(ex.submit(linux_c, machine, [f'ServerSDK/examples/{name}.cpp'], os.path.join(at, 'tests', 'plugins', name + '.so'), '-shared', '-fPIC')
-                       for name in EXAMPLES)]
+                     *(ex.submit(linux_c, machine, [source_of(name)], os.path.join(at, 'tests', 'plugins', name + '.so'), '-shared', '-fPIC')
+                       for name in EXAMPLES + FOR_TESTS)]
     if not all(j.result() for j in jobs):
         return False
     for machine in LINUX:

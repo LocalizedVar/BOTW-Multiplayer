@@ -1,5 +1,7 @@
 #pragma once
-// Stays connected to a server. Run() belongs on a thread of its own. It returns after Stop(), and when trying again would change nothing: State::Refused.
+// Stays connected to a server. Run() belongs on a thread of its own. It returns after Stop(), and when it has given up: State::Refused.
+// Before the player has been in, any refusal but a wrong password is one: they are at the join screen and can change something. Once they have been in,
+// nobody asks them any more, so it goes on as long as trying again may help, with the password that has worked.
 //
 // If the server can't be reached or goes away, it tries again after 1, 2, 4, 8 and then every 15 seconds.
 #include <atomic>
@@ -133,13 +135,14 @@ private:
     void SetWhy(const char* text);
     void Talk(int connection);
     bool Send(Writer& message);
+    bool SendPing();
     bool Work(uint64_t now);                               // what has to be said by itself
-    bool SendChests();
-    bool SendGone();
+    template <class W, class F> bool SendWaiting(W& waiting, Kind kind, F fields);
     bool SendTaken();
     bool Later(Writer& message);
     bool TakeWorld(Kind kind, Reader& fields);
-    bool SendSaves();
+    bool SendSaves();                                      // a piece of them
+    void GiveUp(const char* why);
     bool Take(Kind kind, Reader fields);                   // false: hang up
     bool Answer(Reader& fields);
     bool TakeSave(Kind kind, Reader& fields);
@@ -151,11 +154,15 @@ private:
     std::atomic<bool> m_Stop{false}, m_Known{false}, m_HasPassword{false};
     std::atomic<State> m_State{State::Offline};
     std::atomic<uint32_t> m_Number{0}, m_RoundTrip{0}, m_Pongs{0}, m_Mode{kUnknown};
-    uint32_t m_PingNumber = 0;
+    uint32_t m_PingNumber = 0, m_PongNumber = 0;           // the last ones
     uint64_t m_PingAt = 0, m_PlaceAt = 0, m_SaveAt = 0;     // m_SaveAt: not before
     bool m_LoggedIn = false;                               // a password was sent on this connection
     bool m_WorldKnown = false;                             // on this connection
-    bool m_HaveSaves = false, m_Taking = false, m_Uploading = false;
+    bool m_HaveSaves = false, m_Taking = false;
+    bool m_Uploading = false, m_Sending = false;           // a save: the server hasn't answered yet; there is more of it to send
+    size_t m_OutSize = 0, m_OutAt = 0;                     // of the file that is being sent
+    uint32_t m_OutFiles = 0;
+    bool m_Told = false;                                   // the player knows why we aren't in again
     char m_File[64] = {};                                  // of the save that is coming
     size_t m_FileSize = 0, m_FileAt = 0;
     uint32_t m_Files = 0;

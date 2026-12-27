@@ -1,7 +1,6 @@
 #include "accounts.hpp"
 #include <cstdlib>
 #include <fstream>
-#include <sstream>
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
@@ -62,55 +61,73 @@ bool Accounts::Add(const std::string& player, const Account& a) const {
     return Write(at / "account.txt", Hex(a.salt, kSalt) + " " + std::to_string(a.rounds) + " " + Hex(a.stored.b, 32) + "\n");
 }
 
-SaveFiles Accounts::Load(const std::string& player) const {
-    SaveFiles all;
-    Repair(Of(player));
+bool Accounts::Load(const std::string& player, SaveFiles& all) const {
+    all.clear();
+    if (!Repair(Of(player))) return false;
     const fs::path at = Of(player) / "save";
     std::error_code e;
+    const bool any = fs::exists(at, e);
+    if (e || !any) return !e;                              // none: a new player
     for (fs::recursive_directory_iterator i(at, e), end; !e && i != end; i.increment(e)) {
         const std::string name = i->path().lexically_relative(at).generic_string();
-        if (!i->is_regular_file(e) || !GoodSaveName(name.c_str()) || i->file_size(e) > kMaxSaveFile || all.size() >= kMaxSaveFiles) continue;
+        if (!i->is_regular_file(e) || !GoodSaveName(name.c_str())) { if (e) return false; continue; }
+        const uintmax_t size = i->file_size(e);
+        if (e || size > kMaxSaveFile || all.size() >= kMaxSaveFiles) return false;
+        std::string& content = all[name];
+        content.resize(static_cast<size_t>(size));
         std::ifstream in(i->path(), std::ios::binary);
-        std::ostringstream s;
-        s << in.rdbuf();
-        all[name] = s.str();
+        if (!in.is_open() || !in.read(content.data(), static_cast<std::streamsize>(size))) return false;
     }
-    return all;
+    return !e;
 }
 
-void Accounts::Repair(const fs::path& at) {
+bool Accounts::Repair(const fs::path& at) {
     std::error_code e;
-    if (!fs::exists(at / "save", e)) fs::rename(at / "save.old", at / "save", e);          // there may be none: a new player
+    if (!fs::exists(at / "save", e)) {
+        if (e) return false;
+        const bool old = fs::exists(at / "save.old", e);
+        if (e) return false;
+        if (old) fs::rename(at / "save.old", at / "save", e);
+        if (e) return false;                               // it is the only one: leave it where it is
+    }
     fs::remove_all(at / "save.old", e);
     fs::remove_all(at / "save.new", e);
+    return true;
 }
 
-bool Accounts::Keep(const std::string& player, const SaveFiles& changed) const {
+Accounts::Kept Accounts::Keep(const std::string& player, const SaveFiles& changed) const {
     const fs::path at = Of(player), now = at / "save", fresh = at / "save.new", old = at / "save.old";
-    Repair(at);
+    if (!Repair(at)) return Kept::Failed;
     std::error_code e;
     fs::create_directories(fresh, e);
     size_t files = changed.size();
-    for (fs::recursive_directory_iterator i(now, e), end; !e && i != end; i.increment(e)) {
+    uintmax_t bytes = 0;
+    for (const auto& [name, content] : changed) bytes += content.size();
+    const bool any = fs::exists(now, e);
+    if (e) return Kept::Failed;
+    if (any) for (fs::recursive_directory_iterator i(now, e), end; !e && i != end; i.increment(e)) {
         std::error_code f;
         const std::string name = i->path().lexically_relative(now).generic_string();
         if (!i->is_regular_file(f) || !GoodSaveName(name.c_str()) || changed.contains(name)) continue;
+        bytes += i->file_size(f);
+        if (f) return Kept::Failed;
         fs::create_directories((fresh / name).parent_path(), f);
         fs::create_hard_link(i->path(), fresh / name, f);  // no copy: a file is never written to again
         if (f) { f.clear(); fs::copy_file(i->path(), fresh / name, f); }
-        if (f) return false;
+        if (f) return Kept::Failed;
         ++files;
     }
-    if (files > kMaxSaveFiles) return false;
+    if (e) return Kept::Failed;                            // else what wasn't seen would be lost
+    if (files > kMaxSaveFiles || bytes > kMostKept) return Kept::NoRoom;
     for (const auto& [name, content] : changed) {
         fs::create_directories((fresh / name).parent_path(), e);
-        if (!Write(fresh / name, content)) return false;
+        if (!Write(fresh / name, content)) return Kept::Failed;
     }
-    if (fs::exists(now, e)) { fs::rename(now, old, e); if (e) return false; }
+    if (any) { fs::rename(now, old, e); if (e) return Kept::Failed; }
     fs::rename(fresh, now, e);
     const bool ok = !e;
     Repair(at);
-    return ok;
+    return ok ? Kept::Yes : Kept::Failed;
 }
 
 }  // namespace mp

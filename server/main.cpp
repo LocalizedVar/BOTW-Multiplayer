@@ -51,40 +51,43 @@ int main(int argc, char** argv) {
     const std::filesystem::path home = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(self).parent_path();
 
     mp::Config config(home / "server.cfg");
-    mp::ServerSetup setup;
+    mp::ServerSetup setup;                                 // with the usual values
     setup.say = Say;
-    setup.name = config.Text("Name", "My BOTW server", "What players see when they join.");
-    setup.address = config.Text("Address", "127.0.0.1",
+    setup.name = config.Text("Name", setup.name, "What players see when they join.");
+    setup.address = config.Text("Address", setup.address,
         "127.0.0.1: only games on this PC can join.\n"
         "0.0.0.0: everyone who can reach this PC. From the internet that also needs the port opened in the router.");
-    setup.port = static_cast<uint16_t>(config.Number("Port", mp::kDefaultPort, 1, 65535));
-    setup.mostPlayers = static_cast<size_t>(config.Number("MaxPlayers", 16, 1, 64, "Up to 64. Each player sees the 16 nearest others."));
-    setup.allowClientSaves = config.Yes("AllowClientSaves", true,
+    setup.port = static_cast<uint16_t>(config.Number("Port", setup.port, 1, 65535));
+    const int most = static_cast<int>(setup.mostPlayers);
+    setup.mostPlayers = static_cast<size_t>(config.Number("MaxPlayers", most, 1, 64, "Up to 64. Each player sees the 16 nearest others."));
+    setup.allowClientSaves = config.Yes("AllowClientSaves", setup.allowClientSaves,
         "true:  everyone plays with the save file of their own game, and saves there. The server keeps nothing.\n"
         "false: the server keeps the saves, in players/. Players log in with a name and a password, which they choose when they first join.\n"
         "       Their own save files are not used and not changed while they play here.");
-    setup.sharedProgression = config.Yes("SharedProgression", false,
+    setup.sharedProgression = config.Yes("SharedProgression", setup.sharedProgression,
         "A chest that one player opens is opened for everyone.\n"
         "true:  the others also get what was in it.\n"
         "false: only the player who opened it does. For the others the chest is empty.\n"
         "The opened ones are kept in chests.txt. Without that file the server starts with none.");
-    setup.sharedWorld = config.Yes("SharedWorld", true,
+    setup.sharedWorld = config.Yes("SharedWorld", setup.sharedWorld,
         "true:  what one player picks up, breaks or kills is gone for everyone, enemies move and are hurt the same for all,\n"
         "       and what is dropped can be picked up by others.\n"
         "false: everyone has their own. Chests are shared either way.");
-    setup.pvp = config.Yes("PvP", true, "true: players can hurt each other.");
-    setup.pvpSlowTime = config.Yes("PvPSlowTime", false,
+    setup.pvp = config.Yes("PvP", setup.pvp, "true: players can hurt each other.");
+    setup.pvpSlowTime = config.Yes("PvPSlowTime", setup.pvpSlowTime,
         "With PvP, while another player is near:\n"
         "true:  flurry rush and slow time while aiming a bow in the air work as usual, for the one who does it.\n"
         "false: they don't.");
-    setup.friendlyFire = config.Yes("FriendlyFire", false, "With PvP: true: players of the same team can hurt each other, too. Teams are made by plugins.");
-    setup.nameTags = config.Yes("NameTags", true, "true: the players' names are shown above their heads.");
-    setup.findPlayers = config.Yes("FindPlayers", true, "true: the console shows where the others are, however far away.");
-    setup.warpToPlayers = config.Yes("WarpToPlayers", true, "With FindPlayers: true: players can go to each other at once, from the console.");
-    setup.sharedTime = config.Yes("SharedTime", true,
+    setup.friendlyFire = config.Yes("FriendlyFire", setup.friendlyFire,
+        "With PvP: true: players of the same team can hurt each other, too. Teams are made by plugins.");
+    setup.nameTags = config.Yes("NameTags", setup.nameTags, "true: the players' names are shown above their heads.");
+    setup.findPlayers = config.Yes("FindPlayers", setup.findPlayers, "true: the console shows where the others are, however far away.");
+    setup.warpToPlayers = config.Yes("WarpToPlayers", setup.warpToPlayers,
+        "With FindPlayers: true: players can go to each other at once, from the console.");
+    setup.sharedTime = config.Yes("SharedTime", setup.sharedTime,
         "true:  it is the same time of day for everyone. Who waits at a fire or sleeps does so for all.\n"
         "false: everyone has their own.");
-    setup.sharedWeather = config.Yes("SharedWeather", true, "true: players in the same part of the world have the same weather.");
+    setup.sharedWeather = config.Yes("SharedWeather", setup.sharedWeather, "true: players in the same part of the world have the same weather.");
     setup.players = home / "players";
     setup.chests = home / "chests.txt";
     for (const std::string& line : config.Complaints()) Say("server.cfg: " + line);

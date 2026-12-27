@@ -1,6 +1,7 @@
 // What makes it one party: who sees whose name and place, going to each other, teams, the same time and weather. The rest of the server is in server.cpp.
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include "peer.hpp"
 #include "server.hpp"
 
@@ -37,16 +38,18 @@ void Server::SendTags() {
 void Server::SendPlace(const Peer& of, Peer& to) {
     const bool mayFind = TagOf(of, to) & kTagFind;
     const bool isNear = to.placed ? InSight(to.place, of.place) : mayFind;                         // who has just come may be anywhere
-    if (!isNear && !mayFind) {
-        if (!to.knows.erase(of.number)) return;
-        Writer m(Kind::There);
-        m.U32(of.number).Where(Place{});
-        return Send(to, m);
-    }
+    if (of.hidden || (!isNear && !mayFind)) return NotKnown(of, to);
     to.knows.insert(of.number);
     Writer m(Kind::There);
     m.U32(of.number).Where(of.place);
     if (isNear) m.Bytes(of.pose.data(), of.pose.size());
+    Send(to, m);
+}
+
+void Server::NotKnown(const Peer& of, Peer& to) {
+    if (!to.knows.erase(of.number)) return;
+    Writer m(Kind::There);
+    m.U32(of.number).Where(Place{});
     Send(to, m);
 }
 
@@ -115,7 +118,7 @@ bool Server::TakeWarp(Peer& p, Reader& fields) {
     if (!o || o == &p || o->leaving || Now() - p.warped < kWarpMs) return true;
     p.warped = Now();
     if (!(TagOf(*o, p) & kTagWarp)) { Say(p.number, "You can't go to " + o->player + " here"); return true; }
-    if (!o->placed || !p.placed) { Say(p.number, "Nobody knows where " + o->player + " is"); return true; }
+    if (!o->placed || o->hidden || !p.placed) { Say(p.number, "Nobody knows where " + o->player + " is"); return true; }
     if (std::string(o->place.map) != p.place.map) { Say(p.number, "You and " + o->player + " aren't in the same place: go in or out first"); return true; }
     if (o->place.motion == kInTheAir) { Say(p.number, o->player + " is in the air. Try again in a moment"); return true; }
     if (!m_Events->Warping(p.number, o->number) || p.leaving || o->leaving) return true;
@@ -124,9 +127,11 @@ bool Server::TakeWarp(Peer& p, Reader& fields) {
     return true;
 }
 
-bool Server::Warp(uint32_t player, const Place& to) {
+bool Server::Warp(uint32_t player, Place to) {
     Peer* p = Find(player);
-    if (!p || p->leaving || !p->placed) return false;
+    if (!p || p->leaving || !p->placed || !Reader::Fine(to)) return false;
+    if (!to.map[0]) Copy(to.map, p->place.map);
+    if (strcmp(to.map, p->place.map) != 0) return false;
     Writer m(Kind::Warp);
     m.Where(to);
     Send(*p, m);

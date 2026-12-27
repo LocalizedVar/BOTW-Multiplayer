@@ -3,6 +3,8 @@
 namespace mp {
 namespace {
 
+constexpr const char* kChanged = "The server has changed who keeps the saves";
+
 bool Equal(const Place& a, const Place& b) {
     for (size_t i = 0; i < sizeof(a.map); ++i) { if (a.map[i] != b.map[i]) return false; if (!a.map[i]) break; }
     return a.x == b.x && a.y == b.y && a.z == b.z && a.turn == b.turn && a.motion == b.motion;
@@ -114,10 +116,17 @@ void Client::Wait(unsigned ms) {
 }
 
 void Client::Fail(const char* why) { SetWhy(why); Say(why); m_State = State::Refused; }
+void Client::GiveUp(const char* why) {
+    SetWhy(why);
+    Show(why);
+    if (m_Mode == kOwn) Show("You are alone now. To join again, restart the game");
+    if (m_Mode == kTheirs) Show("NOTHING IS SAVED ANY MORE! You are alone now. To join again, restart the game");
+    m_State = State::Refused;
+}
 
 void Client::Prepare() {
     SetWhy("");
-    m_Stop = m_Known = m_HaveSaves = m_Uploading = false;
+    m_Stop = m_Known = m_HaveSaves = m_Uploading = m_Told = false;
     m_Mode = kUnknown;
     m_Number = 0;
     m_State = State::Connecting;
@@ -148,7 +157,7 @@ void Client::Run() {
             for (Other& o : m_Others) o = {};
             m_AddonSize = 0;
         }
-        if (m_State == State::Refused) return;             // asking again would change nothing
+        if (m_State == State::Refused) return;
         if (m_State == State::NeedsPassword) {
             while (!m_Stop && !m_HasPassword) network::Sleep(50);
             continue;
@@ -162,7 +171,7 @@ void Client::Run() {
 
 void Client::Talk(int connection) {
     m_In.Clear();
-    m_LoggedIn = m_Taking = m_WorldKnown = false;
+    m_LoggedIn = m_Taking = m_WorldKnown = m_Sending = false;
     m_File[0] = 0;
     m_FileSize = m_FileAt = 0;
     m_Files = 0;
@@ -172,6 +181,7 @@ void Client::Talk(int connection) {
     if (!Send(hello)) return;
     uint64_t heard = network::Milliseconds();
     m_PingAt = heard;
+    m_PongNumber = m_PingNumber;
     while (!m_Stop) {
         const int n = network::Receive(connection, m_In.Room(), m_In.RoomSize(), 15);
         const uint64_t now = network::Milliseconds();
@@ -189,13 +199,14 @@ void Client::Talk(int connection) {
     }
 }
 
+bool Client::SendPing() {
+    m_PingAt = network::Milliseconds();
+    Writer m(Kind::Ping);
+    return Send(m.U32(++m_PingNumber));
+}
+
 bool Client::Work(uint64_t now) {
-    if (now - m_PingAt >= setup.pingMs) {
-        m_PingAt = now;
-        Writer ping(Kind::Ping);
-        ping.U32(++m_PingNumber);
-        if (!Send(ping)) return false;
-    }
+    if (now - m_PingAt >= setup.pingMs && !SendPing()) return false;
     if (now - m_PlaceAt >= setup.placeMs) {
         Writer here(Kind::Here), look(Kind::Look);
         bool any, dressed;
@@ -210,7 +221,9 @@ bool Client::Work(uint64_t now) {
         if (any) m_PlaceAt = now;
         if ((dressed && !Send(look)) || (any && !Send(here))) return false;
     }
-    if (!SendChests() || !SendGone() || !SendTaken()) return false;
+    if (!SendWaiting(m_Chests, Kind::Opened, [](Writer& m, const Chest& c) { m.Text(c.chest).Text(c.item); }) ||
+        !SendWaiting(m_Gone, Kind::Gone, [](Writer& m, const Name& n) { m.Text(n.text); }) || !SendTaken())
+        return false;
     size_t addons;
     { Lock l(m_Busy); addons = m_AddonSize; }
     if (addons) {                                          // only this thread takes away, others only add at the end
@@ -219,37 +232,28 @@ bool Client::Work(uint64_t now) {
         for (size_t i = addons; i < m_AddonSize; ++i) m_AddonData[i - addons] = m_AddonData[i];
         m_AddonSize -= addons;
     }
-    return m_Mode != kTheirs || !m_HaveSaves || m_Uploading || now < m_SaveAt || !setup.saves->Changed() || SendSaves();
+    if (m_Mode != kTheirs || !m_HaveSaves) return true;
+    if (!m_Uploading && now >= m_SaveAt && setup.saves->Changed()) {
+        m_Uploading = m_Sending = true;
+        m_OutFiles = 0;
+        m_OutSize = m_OutAt = 0;
+    }
+    return !m_Sending || SendSaves();
 }
 
 // What couldn't be sent stays for the next connection. Only this thread takes something away.
-bool Client::SendChests() {
+template <class W, class F> bool Client::SendWaiting(W& waiting, Kind kind, F fields) {
     for (;;) {
-        Writer m(Kind::Opened);
+        Writer m(kind);
         {
             Lock l(m_Busy);
-            const Chest* c = m_Chests.First();
-            if (!c) return true;
-            m.Text(c->chest).Text(c->item);
+            const auto* first = waiting.First();
+            if (!first) return true;
+            fields(m, *first);
         }
         if (!Send(m)) return false;
         Lock l(m_Busy);
-        m_Chests.Drop();
-    }
-}
-
-bool Client::SendGone() {
-    for (;;) {
-        Writer m(Kind::Gone);
-        {
-            Lock l(m_Busy);
-            const Name* n = m_Gone.First();
-            if (!n) return true;
-            m.Text(n->text);
-        }
-        if (!Send(m)) return false;
-        Lock l(m_Busy);
-        m_Gone.Drop();
+        waiting.Drop();
     }
 }
 
@@ -267,31 +271,29 @@ bool Client::SendTaken() {
     }
 }
 
-// All files in one go: what else there is to say, places and pings, waits until the last byte is with the system. The server's answer comes later,
-// as SaveKept or SaveNotKept, and until then no other save is begun.
+// 32 KB at a time, and the next ones only when the server has nearly all before: else over a slow line all of a save would wait in the system, and where
+// the player is, and the answers to our pings, behind it. SaveKept or SaveNotKept comes later, and until then no other save is begun.
 bool Client::SendSaves() {
-    m_Uploading = true;
-    uint32_t files = 0;
-    char file[64];
-    size_t size;
-    while (setup.saves->Next(file, size)) {
-        Writer m(Kind::SaveFile);
-        m.Text(file).U32(static_cast<uint32_t>(size));
-        if (!Send(m)) return false;
-        ++files;
-        for (size_t at = 0; at < size;) {
+    if (m_PingNumber - m_PongNumber > 1) return true;
+    for (int i = 0; i < 4 && m_Sending; ++i) {
+        if (m_OutAt < m_OutSize) {
             uint8_t part[kChunk];
-            const size_t n = setup.saves->Get(at, part, size - at < kChunk ? size - at : kChunk);
+            const size_t left = m_OutSize - m_OutAt, n = setup.saves->Get(m_OutAt, part, left < kChunk ? left : kChunk);
             if (!n) { Say("a save file can't be read"); return false; }
-            Writer d(Kind::SaveData);
-            d.Bytes(part, n);
-            if (!Send(d)) return false;
-            at += n;
+            Writer m(Kind::SaveData);
+            if (!Send(m.Bytes(part, n))) return false;
+            m_OutAt += n;
+            continue;
         }
+        char file[64];
+        m_OutAt = 0;
+        m_Sending = setup.saves->Next(file, m_OutSize);
+        Writer m(m_Sending ? Kind::SaveFile : Kind::SaveEnd);
+        if (m_Sending) { m.Text(file).U32(static_cast<uint32_t>(m_OutSize)); ++m_OutFiles; }
+        else m.U32(m_OutFiles);
+        if (!Send(m)) return false;
     }
-    Writer end(Kind::SaveEnd);
-    end.U32(files);
-    return Send(end);
+    return SendPing();
 }
 
 bool Client::Answer(Reader& fields) {
@@ -303,7 +305,11 @@ bool Client::Answer(Reader& fields) {
     if (!fields.Done() || rounds < kRounds || rounds > 1000000) { Say("a broken question for the password"); return false; }
     char password[sizeof(m_Password)];
     { Lock l(m_Busy); Copy(password, m_Password); }
-    if (!password[0]) { m_State = State::NeedsPassword; return false; }
+    if (!password[0]) {
+        if (m_Mode == kUnknown) m_State = State::NeedsPassword;
+        else GiveUp(kChanged);                             // it asked for none before
+        return false;
+    }
     const Digest key = KeyOf(password, salt, rounds);
     m_LoggedIn = true;
     if (!m_Known) {
@@ -327,10 +333,11 @@ bool Client::Take(Kind kind, Reader fields) {
             fields.Text(text);
             if (!fields.Ok() || !number) { Say("a broken welcome"); return false; }
             const char* no = nullptr;
-            if (m_Mode != kUnknown && m_Mode != mode) no = "The server has changed who keeps the saves. Please restart the game.";
+            if (m_Mode != kUnknown && m_Mode != mode) no = kChanged;
             else if (mode == kTheirs && !setup.saves) no = "This server keeps the saves, and this mod can't do that";
-            if (no) { SetWhy(no); Show(no); m_State = State::Refused; return false; }
+            if (no) { GiveUp(no); return false; }
             m_Mode = mode;
+            m_Told = false;
             m_Number = number;
             m_PlaceAt = 0;
             { Lock l(m_Busy); m_LookNew = m_Dressed; }
@@ -341,15 +348,27 @@ bool Client::Take(Kind kind, Reader fields) {
         }
         case Kind::Refused:
             fields.Text(text);
-            SetWhy(text);
-            Show(text);
-            if (m_LoggedIn && !m_Number) {                 // most likely the password: ask for it again
-                GivePassword("");
-                m_State = State::NeedsPassword;
-            } else m_State = State::Refused;
+            switch (fields.U8()) {                         // 0 also if there is none: from an older server
+                case kOtherPassword:
+                    if (m_Mode != kUnknown) break;
+                    SetWhy(text);
+                    Show(text);
+                    GivePassword("");
+                    m_State = State::NeedsPassword;
+                    return false;
+                case kLater:
+                    if (m_Mode == kUnknown) break;
+                    SetWhy(text);
+                    if (!m_Told) { Show(text); Show("Trying to get in again..."); }
+                    m_Told = true;
+                    return false;
+                default: break;
+            }
+            GiveUp(text);
             return false;
         case Kind::Pong:
-            if (fields.U32() == m_PingNumber && fields.Ok()) {
+            m_PongNumber = fields.U32();
+            if (m_PongNumber == m_PingNumber && fields.Ok()) {
                 m_RoundTrip = static_cast<uint32_t>(network::Milliseconds() - m_PingAt);
                 m_Pongs = m_Pongs + 1;
             }
