@@ -1,4 +1,4 @@
-// What makes it one party: who sees whose name and place, going to each other, teams, the same time and weather. How they fare together
+// What makes it one party: who sees whose name and place, going to each other, teams, the same time, weather and blood moon. How they fare together
 // is in party.cpp, the rest of the server in server.cpp.
 #include <cmath>
 #include <cstdio>
@@ -12,6 +12,8 @@ namespace {
 constexpr uint64_t kTimeMs = 10000;                        // how often everyone is told the time
 constexpr uint64_t kWaitedMs = 5000, kWarpMs = 3000;       // between two of the same player
 constexpr double kHourMs = 60000;                          // as in the game
+// Between two blood moons. In the game it takes seven days, but a player who was in a shrine at midnight gets theirs the night after.
+constexpr uint64_t kMoonMs = 3 * 24 * 60000;
 
 }  // namespace
 
@@ -89,14 +91,16 @@ void Server::ForgetPlayer(Peer& p) {
 uint16_t Server::RuleBits() const {
     return static_cast<uint16_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0) |
                                  (m_Setup.sharedTime ? kSharedTime : 0) | (m_Setup.sharedWeather ? kSharedWeather : 0) |
-                                 (m_Setup.helpUp ? kHelpUp : 0) | (m_Setup.sharedDiscoveries ? kSharedDiscoveries : 0));
+                                 (m_Setup.helpUp ? kHelpUp : 0) | (m_Setup.sharedMoon && m_Setup.sharedTime ? kSharedMoon : 0) |
+                                 (m_Setup.sharedDiscoveries ? kSharedDiscoveries : 0));
 }
 
 bool Server::SetRule(const std::string& name, bool on) {
     const struct { const char* name; bool* value; } all[] = {
         {"PvP", &m_Setup.pvp}, {"PvPSlowTime", &m_Setup.pvpSlowTime}, {"FriendlyFire", &m_Setup.friendlyFire}, {"NameTags", &m_Setup.nameTags},
         {"FindPlayers", &m_Setup.findPlayers}, {"WarpToPlayers", &m_Setup.warpToPlayers}, {"SharedTime", &m_Setup.sharedTime},
-        {"SharedWeather", &m_Setup.sharedWeather}, {"HelpUp", &m_Setup.helpUp}, {"SharedDiscoveries", &m_Setup.sharedDiscoveries}};
+        {"SharedWeather", &m_Setup.sharedWeather}, {"HelpUp", &m_Setup.helpUp}, {"SharedDiscoveries", &m_Setup.sharedDiscoveries},
+        {"SharedBloodMoon", &m_Setup.sharedMoon}};
     for (const auto& r : all) {
         if (!SameName(name, r.name)) continue;
         if (*r.value == on) return true;
@@ -157,12 +161,16 @@ void Server::SendTime(uint32_t to, bool passed) {
 
 void Server::SetHour(double hour, bool passed) {
     if (!(hour >= 0 && hour < 24)) return;
-    m_Hour = hour;
+    if (passed && hour < Hour()) Midnight();
+    m_Hour = m_HourSeen = hour;
     m_HourAt = Now();
     SendTime(0, passed);
 }
 
 void Server::TellTime() {
+    const double hour = Hour();
+    if (hour < m_HourSeen) Midnight();
+    m_HourSeen = hour;
     if (Now() - m_TimeTold < kTimeMs) return;
     m_TimeTold = Now();
     SendTime(0, false);
@@ -178,7 +186,8 @@ bool Server::TakeTime(Peer& p, Reader& fields) {
         return true;
     }
     p.waited = Now();
-    m_Hour = hour;
+    if (hour < Hour()) Midnight();
+    m_Hour = m_HourSeen = hour;
     m_HourAt = Now();
     char text[80];
     const int minutes = static_cast<int>(hour * 60 + 0.5f) % (24 * 60);
@@ -190,6 +199,41 @@ bool Server::TakeTime(Peer& p, Reader& fields) {
         if (o.get() != &p) Say(o->number, text);
     }
     return true;
+}
+
+// ---- the blood moon --------------------------------------------------------------
+// Each game knows for itself when it is time for one: a day before. The first that is so far has one for all. At midnight each game brings back
+// what was killed and taken, so from then on nothing of it is gone here either.
+
+void Server::SendMoon(uint32_t to) {
+    Writer m(Kind::Moon);
+    m.U8(m_Moon);
+    SendAll(to, m);
+}
+
+bool Server::SetMoon() {
+    if (!(RuleBits() & kSharedMoon)) return false;
+    if (m_Moon) return true;
+    m_Moon = true;
+    m_Setup.say("There will be a blood moon tonight");
+    SendMoon(0);
+    return true;
+}
+
+bool Server::TakeMoon(Peer&, Reader& fields) {
+    if (!fields.Done()) return false;
+    if (!m_LastMoon || Now() - m_LastMoon > kMoonMs) SetMoon();
+    return true;
+}
+
+void Server::Midnight() {
+    if (!m_Moon) return;
+    m_Moon = false;
+    m_LastMoon = Now();
+    m_Gone.clear();
+    m_Mobs.clear();
+    m_Setup.say("The blood moon has brought back what was gone");
+    SendMoon(0);
 }
 
 // ---- weather -------------------------------------------------------------------
@@ -261,6 +305,7 @@ void Server::Introduce(Peer& p) {                          // after everyone has
         Send(p, m);
     }
     SendTime(p.number, false);
+    if (m_Moon) SendMoon(p.number);
     if (m_Setup.sharedDiscoveries) SendAllFound(p.number);
     if (m_Setup.sharedWeather && m_Weather != kNatural) SendWeather(p.number, kNoClimate, m_Weather);
 }

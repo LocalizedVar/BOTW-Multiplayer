@@ -9,6 +9,7 @@
 #include "../mod/climates.hpp"
 #include "../mod/clock_right.hpp"
 #include "../mod/lying.hpp"
+#include "../mod/moon.hpp"
 #include "../mod/news.hpp"
 #include "../shared/sockets.hpp"
 #include "../client/client.hpp"
@@ -189,6 +190,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
         Note("time %d %d;", static_cast<int>(h), passed);
     }
     void Weather(uint8_t climate, uint8_t weather) override { Note("weather %d %d;", climate, weather); }
+    void Moon(bool tonight) override { Note("moon %d;", tonight); }
     void Warp(const Place& to) override { Note("warp %s %.0f;", to.map, to.x); }
     void HelpedUp(uint32_t who) override { Note("helped by %u;", who); }
     void Found(uint8_t what, const char* who) override { Note("found %u %s;", what, who); }
@@ -531,7 +533,7 @@ static void Things() {
     const uint16_t p = s.server->Port();
     Playing a(p, "Zelda"), b(p, "Sidon");
     Until([&] { return a.Heard("rules") && b.Heard("rules"); });
-    Check(a.Heard("rules 61 "), "the rules are told");
+    Check(a.Heard("rules 125 "), "the rules are told");
     a.client.Gone(axe);
     a.client.Gone("IsGet_Obj_1");
     Check(Until([&] { return b.Heard(axe); }) && !a.Heard("gone"), "what one takes is gone for the others");
@@ -624,7 +626,7 @@ static void Things() {
         c.client.Claim(chest);
         Until([&] { return c.Heard("claim"); });
         net::Sleep(100);
-        Check(c.Heard("rules 56 ") && !d.Heard("gone") && !d.Heard("drop") && !d.Heard("hit") && !d.Heard("struck"),
+        Check(c.Heard("rules 120 ") && !d.Heard("gone") && !d.Heard("drop") && !d.Heard("hit") && !d.Heard("struck"),
               "without SharedWorld and PvP nothing of it reaches the others");
     }
 }
@@ -688,7 +690,7 @@ static void Lost() {
     Check(a.client.Gone(axe) && !b.Heard("gone"), "what happens now can't be told");
     cable.pulled = false;
     Check(Until([&] { return b.Heard("taken 1 by") && b.Heard(axe); }), "it is told as soon as the server is there again");
-    Check(Until([&] { return a.Heard("rules 61 same;") && a.Times("drop 2 of") == 2; }) && a.Times("drop 1 of") == 1,
+    Check(Until([&] { return a.Heard("rules 125 same;") && a.Times("drop 2 of") == 2; }) && a.Times("drop 1 of") == 1,
           "all that lies around is listed again, but not what we have taken meanwhile");
     cable.pulled = true;
     Until([&] { return a.client.Now() != State::Online; });
@@ -700,7 +702,7 @@ static void Lost() {
     b.client.Drop(4, LiesAt("Item_Fruit_D", 5));
     Until([&] { return b.Heard("Item_Fruit_D"); });
     cable.pulled = false;
-    Check(Until([&] { return a.Times("rules 61 new;") == 2 && a.Heard("Item_Fruit_D"); }), "after a new start of the server the numbers mean other things");
+    Check(Until([&] { return a.Times("rules 125 new;") == 2 && a.Heard("Item_Fruit_D"); }), "after a new start of the server the numbers mean other things");
     net::Sleep(150);
     Check(!b.Heard("taken 2 by"), "so nothing is taken that only has the same number");
 
@@ -1023,12 +1025,76 @@ static void HelpingUp() {
     Check(beaten == std::to_string(zelda) + "<0;" + std::to_string(sidon) + "<" + std::to_string(impa) + ";",
           "the server knows who has beaten whom, once, and only if they have hit them");
     host.Do(a, [&] { server.SetRule("HelpUp", false); });
-    Until([&] { return b.Heard("now 31;"); });
+    Until([&] { return b.Heard("now 95;"); });
     b.client.Down(false);
     net::Sleep(100);
     b.client.Down(true);
     net::Sleep(200);
     Check(!down(a, "Sidon"), "without the rule nobody can be helped");
+}
+
+// ---- the blood moon ----------------------------------------------------------
+
+static void MoonInAGame() {                                // mod/moon.hpp
+    using Do = OneMoon::Do;
+    OneMoon m;
+    m.Joined();
+    Check(m.Frame(true, 0.1f, true, 5000) == Do::Nothing &&
+              m.Frame(true, 0.6f, true, 5000) == Do::Tell && m.Frame(true, 0.7f, true, 9000) == Do::Nothing,
+          "a blood moon tonight is told once, but not right after midnight");
+    m.Heard(true);
+    m.Heard(false);
+    Check(m.Frame(true, 23.99f, true, 9000) == Do::Nothing && m.Frame(true, 0.8f, true, 9500) == Do::Nothing, "nor again while the night isn't over here");
+    m.Frame(false, 0.9f, true, 9500);
+    Check(m.Frame(true, 1, true, 9600) == Do::Tell, "the next one is");
+    OneMoon o;
+    o.Joined();
+    o.Heard(true);
+    Check(o.Frame(false, 12, false, 5000) == Do::Nothing && o.Frame(false, 23.95f, true, 5000) == Do::Nothing && o.Frame(false, 12, true, 5000) == Do::Put &&
+              o.Frame(false, 12, true, 5500) == Do::Nothing && o.Frame(false, 12, true, 6100) == Do::Put && o.Frame(true, 12, true, 9000) == Do::Nothing,
+          "another player's comes here, too, if the story is so far and it isn't too late");
+}
+
+static void BloodMoon() {
+    MoonInAGame();
+    ServerSetup setup = Running::Usual(0, 10000, 30000, 64);
+    setup.hour = 20;
+    Host host;
+    Running s(setup, {}, &host);
+    const uint16_t p = s.server->Port();
+    Server& server = *s.server;
+    Playing a(p, "Zelda"), b(p, "Sidon");
+    Until([&] { return a.Heard("rules") && b.Heard("rules"); });
+    const char* mob = "MainField_Enemy_Bokoblin_Junior_1234";
+    a.client.Gone(mob);
+    Until([&] { return b.Heard(mob); });
+    host.Do(a, [&] { server.SetHour(2, true); });
+    a.client.Moon();
+    Check(Until([&] { return a.Heard("moon 1;") && b.Heard("moon 1;"); }) && !b.Heard("moon 0"), "a blood moon for one is one for all");
+    {
+        Playing c(p, "Impa");
+        Check(Until([&] { return c.Heard("moon 1;"); }) && Until([&] { return c.Heard(mob); }),
+              "also for who comes later, and what is gone is gone until then");
+    }
+    host.Do(a, [&] { server.SetHour(1, false); });
+    net::Sleep(100);
+    Check(!b.Heard("moon 0"), "a clock that is set back is no midnight");
+    b.client.Waited(0.5f);
+    Check(Until([&] { return a.Heard("moon 0;") && b.Heard("moon 0;"); }), "who waits until after midnight has brought it");
+    {
+        Playing c(p, "Impa");
+        Until([&] { return c.Heard("rules"); });
+        net::Sleep(200);
+        Check(!c.Heard(mob) && !c.Heard("moon"), "then nothing is gone any more");
+    }
+    b.client.Moon();
+    net::Sleep(200);
+    Check(a.Times("moon 1;") == 1, "a late one of a single player isn't one for all again");
+    host.Do(a, [&] { server.SetMoon(); server.SetHour(23.9995, false); });
+    Check(Until([&] { return a.Times("moon 1;") == 2 && a.Times("moon 0;") == 2; }), "a plugin may make one, and the clock itself comes to midnight");
+    bool made = true;
+    host.Do(a, [&] { server.SetRule("SharedTime", false); made = server.SetMoon(); });
+    Check(!made, "none without the same time for all");
 }
 
 // ---- shrines and towers -----------------------------------------------------
@@ -1621,7 +1687,7 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Check(ask("weather", "2", "done") && Until([&] { return a.Heard("weather 255 2;"); }) && ask("weather", "-1", "done") &&
                   Until([&] { return a.Heard("weather 255 255;"); }),
               "makes it rain, and stop");
-        Check(ask("rule_off", "PvP", "1") && Until([&] { return a.Heard("now 60;"); }) && ask("rule_off", "Nonsense", "0"), "changes a rule");
+        Check(ask("rule_off", "PvP", "1") && Until([&] { return a.Heard("now 124;"); }) && ask("rule_off", "Nonsense", "0"), "changes a rule");
         Check(ask("say", std::string(400, 'a'), "done") && a.Shown(std::string(255, 'a').c_str()) && !a.Shown(std::string(256, 'a').c_str()),
               "says what fits");
         a.client.SendAddon("kick", "Enough", 6);
@@ -1742,6 +1808,7 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
         Names();
         LiesThere();
         HelpingUp();
+        BloodMoon();
         WeatherHere();
         TimeAndWeather();
     } else if (part == "game") Game(home, argv[2]);

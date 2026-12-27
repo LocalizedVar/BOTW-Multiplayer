@@ -28,6 +28,7 @@ std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for these, and for
 GoneThing g_Gone[kMostGone];
 unsigned g_GoneIn = 0, g_GoneOut = 0;
 News g_News;
+bool g_MoonIsOver = false;                                 // the server says so: the game may take a moment longer
 
 struct Events final : mp::WorldEvents {
     void Rules(uint16_t rules, bool sameWorld) override {
@@ -40,6 +41,13 @@ struct Events final : mp::WorldEvents {
     void RulesNow(uint16_t rules) override { g_Rules = rules; }
     void Time(float hour, bool passed) override { together::Time(hour, passed); }
     void Weather(uint8_t climate, uint8_t weather) override { together::Weather(climate, weather); }
+    void Moon(bool tonight) override {
+        together::Moon(tonight);
+        if (tonight) return;
+        mp::Lock l(g_Busy);                                // what was gone before is back now
+        g_GoneOut = g_GoneIn;
+        g_MoonIsOver = true;
+    }
     void Warp(const mp::Place& to) override { together::Warp(to); }
     void HelpedUp(uint32_t who) override { help::HelpedUp(who); }
     void Found(uint8_t what, const char* who) override { discoveries::Heard(what, who); }
@@ -188,6 +196,19 @@ void LookForAwaited() {
 
 // ---- every frame ------------------------------------------------------------
 
+// After a blood moon what others take is gone anew. That has to wait until this player's game has brought everything back.
+bool StillMoon(uint64_t now) {
+    static uint64_t s_Until = 0;
+    bool over;
+    { mp::Lock l(g_Busy); over = g_MoonIsOver; g_MoonIsOver = false; }
+    if (over) {
+        s_Until = now + 120 * kSecond;
+        for (auto& w : g_Awaited) w.number = 0;
+    }
+    if (now < s_Until && !botw::GetFlag(together::kMoonTonight)) s_Until = 0;
+    return now < s_Until;
+}
+
 bool NextNews(NewsItem& out) { mp::Lock l(g_Busy); return g_News.Next(out); }
 bool NextGone(GoneThing& out) {
     mp::Lock l(g_Busy);
@@ -212,9 +233,10 @@ void OnFrame() {
             if (s_Item.kind == NewsItem::kHit) enemies::Hit(s_Item.number, s_Item.lost);
             else loose::Take(s_Item);
         }
+        const bool moon = StillMoon(now);
         if (++s_Frame % 8 == 0) LookForAwaited();
         GoneThing thing;
-        for (int i = 0; i < 4 && NextGone(thing); ++i) Remove(thing);      // few at a time: each looks at all actors
+        for (int i = 0; i < 4 && !moon && NextGone(thing); ++i) Remove(thing);             // few at a time: each looks at all actors
     }
     enemies::Frame(link, now);
     loose::Frame(link);

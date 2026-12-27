@@ -34,6 +34,7 @@ uintptr_t LinkActor() { return g_LinkIsHere ? Address(g_Link) : 0; }
 const char* MapType() { return "MainField"; }
 void AskBeforeChests(May (*f)(const char*)) { g_MayOpen = f; }
 bool SetFlag(const char* name, bool) { g_Flags.insert(name); return true; }
+bool GetFlag(const char* name) { return g_Flags.contains(name); }
 int InPouch(const char*) { return g_InPouch; }
 }  // namespace botw
 namespace fights { void Struck(uint32_t, uint16_t, bool) {} }
@@ -42,6 +43,7 @@ namespace discoveries { void Heard(uint8_t, const char*) {} }
 namespace together {
 void Joined() {}
 void Time(float, bool) {}
+void Moon(bool) {}
 void Weather(uint8_t, uint8_t) {}
 void Warp(const mp::Place&) {}
 }  // namespace together
@@ -134,6 +136,42 @@ static void Enemies() {
     g_Server->Gone("MainField_Enemy_Bokoblin_Middle_42", 7);
     Frames(3);
     Check(!IsThere("Enemy_Bokoblin_Middle") && !Told("gone"), "killed by them, it dies here, and nobody is told again");
+}
+
+static void GreatOnes() {
+    g_Told.clear();
+    botw::FakeActor& talus = Add("Enemy_Golem_Junior", 43, 300, 20);
+    Add("Enemy_SiteBoss_Bow", 44, 800, 20);
+    Frames(5);
+    Check(Told("mob 43 300;") && !Told("mob 44"), "a Stone Talus is told of, a boss of the story isn't");
+    g_Server->Hit(7, 43, 50);
+    FramesWithTheirs(30, 43, 250);
+    Check(talus.life == 250 && talus.at.X() == 20 && talus.does == "Wait" && botw::g_MayThink(botw::Address(talus)),
+          "it loses life with the others', but goes its own way");
+    talus.life -= 20;
+    Frames(1);
+    Check(Told("hit 43 -20;"), "and they hear of blows from here");
+    for (const char* n : {"Enemy_Golem_Junior", "Enemy_SiteBoss_Bow"})
+        for (auto& a : botw::g_Actors) if (a.name == n) { a.number = 0; botw::End(botw::Address(a)); break; }
+}
+
+static void AfterAMoon() {
+    g_Told.clear();
+    g_Flags.insert("WM_BloodyDay");
+    Add("Barrel", 70, 1, 5);
+    g_Server->Gone("MainField_Barrel_70", 7);
+    g_Server->Moon(false);
+    Frames(10);
+    Check(IsThere("Barrel"), "what was gone before a blood moon isn't any more");
+    g_Server->Gone("MainField_Barrel_70", 7);
+    Frames(10);
+    Check(IsThere("Barrel"), "what goes after it waits for this game's own midnight");
+    g_Flags.erase("WM_BloodyDay");
+    Frames(3);
+    botw::FakeActor* barrel = nullptr;
+    for (auto& a : botw::g_Actors) if (a.number == 70) barrel = &a;
+    Check(barrel && barrel->life == 0, "and is gone then");
+    botw::End(botw::Address(*barrel));
 }
 
 static void Things() {
@@ -235,7 +273,9 @@ int main() {
     g_Server->Rules(29, false);
     Frames(40);
     Enemies();
+    GreatOnes();
     Things();
+    AfterAMoon();
     Dropped();
     Chests();
     Ways();

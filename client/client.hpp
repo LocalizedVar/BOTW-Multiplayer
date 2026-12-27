@@ -61,6 +61,7 @@ public:
     virtual void RulesNow(uint16_t rules) = 0;              // they have changed while playing
     virtual void Time(float hour, bool passed) = 0;        // see Kind::Time, Kind::Weather and Kind::Warp
     virtual void Weather(uint8_t climate, uint8_t weather) = 0;
+    virtual void Moon(bool tonight) = 0;                   // see Kind::Moon
     virtual void Warp(const Place& to) = 0;
     virtual void HelpedUp(uint32_t who) = 0;               // see Kind::Down
     virtual void Found(uint8_t what, const char* who) = 0; // see Kind::Found. May come again
@@ -132,6 +133,7 @@ public:
     bool Drop(uint32_t ours, const Thing& thing);
     bool Waited(float hour);                               // the player, at a fire or in bed
     bool Weather(uint8_t climate, uint8_t weather);
+    bool Moon();
     bool WarpTo(uint32_t whom);                            // WorldEvents::Warp follows if they may, else a line on the screen says why not
     bool HelpUp(uint32_t whom);                            // of the server: may be asked again until they aren't down any more
     bool Beaten(uint32_t by);                              // 0: not by a player

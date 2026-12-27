@@ -85,6 +85,8 @@ enum class Kind : uint8_t {
     Beaten = 40,     // c: u32 which player it was or 0: the player's hearts are gone, and nobody can help
     Found = 41,      // c: u8 which shrine or tower, see GoodFind(). s: the same, text by whom: "" if that was before this player came
 
+    Moon = 42,       // c: in the player's game there will be a blood moon tonight. s: u8 1 = there is one for all tonight, 0 = it is over: midnight
+
     // Everything else.
     Say = 30,        // s: text for the screen
     Addon = 31,      // both: text channel, bytes. Between a plugin of the server and a mod
@@ -105,7 +107,8 @@ struct Look {                                              // names of the game;
 
 enum Again : uint8_t { kForGood, kOtherPassword, kLater };                   // after Refused, what trying again needs: nothing helps; another password; a while
 
-enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16, kHelpUp = 32, kSharedDiscoveries = 128 };
+enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16,
+                       kHelpUp = 32, kSharedMoon = 64, kSharedDiscoveries = 128 };
                                                                 // kPvPSlowTime: flurry rush and slow time while aiming stay as they are
 
 // The name is shown; where they are; one may go there; a friend: of the same team, or both of none.

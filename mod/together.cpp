@@ -2,11 +2,13 @@
 #include "base/log.hpp"
 #include "base/system.hpp"
 #include "botw/clock.hpp"
+#include "botw/flags.hpp"
 #include "botw/map.hpp"
 #include "botw/weather.hpp"
 #include "botw/world.hpp"
 #include "climates.hpp"
 #include "clock_right.hpp"
+#include "moon.hpp"
 #include "players.hpp"
 #include "shared_world.hpp"
 #include "ui/text_util.hpp"
@@ -21,6 +23,7 @@ void (*g_Show)(const char*) = nullptr;
 
 std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for all of these: the client's thread writes them, the game's reads them
 struct { float hour; uint64_t at; bool known, passed; } g_Time{};
+OneMoon g_Moon;
 Climates g_Climates;
 struct { mp::Place to; bool now; } g_Warp{};
 
@@ -52,6 +55,20 @@ void OnWait(float hour) {                                  // the server hears o
     if (!g_Client->Waited(hour)) return;
     mp::Lock l(g_Busy);
     g_Time = {hour, base::Ticks(), true, false};
+}
+
+// ---- the blood moon ----------------------------------------------------------
+
+void ShareMoon() {
+    if (!Rule(mp::kSharedMoon)) return;
+    const bool here = botw::GetFlag(kMoonTonight);         // the game sets it at midnight, for the next one
+    OneMoon::Do what;
+    {
+        mp::Lock l(g_Busy);
+        what = g_Moon.Frame(here, botw::Hour(), botw::GetFlag("FirstTouchdown"), base::Ticks() / (kSecond / 1000));
+    }
+    if (what == OneMoon::Do::Tell) g_Client->Moon();
+    if (what == OneMoon::Do::Put) base::Log("a blood moon tonight, as for the others: %d", botw::SetFlag(kMoonTonight, true));
 }
 
 // ---- weather ---------------------------------------------------------------
@@ -90,6 +107,7 @@ void OnFrame() {
     botw::Matrix link;
     if (!botw::Link(link)) return;                         // paused or loading
     SetClock();
+    ShareMoon();
     ShareWeather();
     GoThere();
 }
@@ -99,11 +117,16 @@ void OnFrame() {
 void Joined() {
     mp::Lock l(g_Busy);
     g_Time.known = g_Time.passed = false;
+    g_Moon.Joined();
     g_Climates.Joined();
 }
 void Time(float hour, bool passed) {
     mp::Lock l(g_Busy);
     g_Time = {hour, base::Ticks(), true, passed || g_Time.passed};
+}
+void Moon(bool tonight) {
+    mp::Lock l(g_Busy);
+    g_Moon.Heard(tonight);
 }
 void Weather(uint8_t climate, uint8_t weather) {
     mp::Lock l(g_Busy);

@@ -116,6 +116,7 @@ bool Client::Weather(uint8_t climate, uint8_t weather) {
     Writer m(Kind::Weather);
     return (climate < kMostClimates || climate == kNoClimate) && (weather < kWeathers || weather == kNatural) && Later(m.U8(climate).U8(weather));
 }
+bool Client::Moon() { Writer m(Kind::Moon); return Later(m); }
 bool Client::WarpTo(uint32_t whom) { Writer m(Kind::Warp); return Later(m.U32(whom)); }
 bool Client::HelpUp(uint32_t whom) { Writer m(Kind::HelpUp); return Later(m.U32(whom)); }
 bool Client::Beaten(uint32_t by) { Writer m(Kind::Beaten); return Later(m.U32(by)); }
@@ -472,7 +473,7 @@ bool Client::Take(Kind kind, Reader fields) {
             return true;
         }
         case Kind::Rules: case Kind::Claim: case Kind::Gone: case Kind::Mobs: case Kind::Hit: case Kind::Strike: case Kind::Drop: case Kind::Taken:
-        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp: case Kind::Found:
+        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp: case Kind::Found: case Kind::Moon:
             return !setup.world || TakeWorld(kind, fields);
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);
         case Kind::SaveKept:
@@ -559,6 +560,9 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     } else if (kind == Kind::Weather) {
         const uint8_t climate = fields.U8(), weather = fields.U8();
         if (fields.Ok()) to.Weather(climate, weather);
+    } else if (kind == Kind::Moon) {
+        const bool tonight = fields.U8() != 0;
+        if (fields.Ok()) to.Moon(tonight);
     } else if (kind == Kind::Warp) {
         Place place{};
         if (fields.Where(place) && place.map[0]) to.Warp(place);

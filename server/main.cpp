@@ -87,6 +87,8 @@ int main(int argc, char** argv) {
     setup.sharedTime = config.Yes("SharedTime", setup.sharedTime,
         "true:  it is the same time of day for everyone. Who waits at a fire or sleeps does so for all.\n"
         "false: everyone has their own.");
+    setup.sharedMoon = config.Yes("SharedBloodMoon", setup.sharedMoon,
+        "With SharedTime: true: when there is a blood moon for one player, all have it that night. Not who is still on the Great Plateau.");
     setup.sharedWeather = config.Yes("SharedWeather", setup.sharedWeather, "true: players in the same part of the world have the same weather.");
     setup.helpUp = config.Yes("HelpUp", setup.helpUp,
         "true:  who loses the last heart while a friend is near doesn't die at once: the friend has half a minute to come and help them up.\n"

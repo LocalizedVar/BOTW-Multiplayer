@@ -1,6 +1,7 @@
 #pragma once
 // Enemies near several players: one player's game moves each of them, the others show it as it is there. The server says whose; see mp::Kind::Mobs.
-// The great ones are too much for this: everyone has their own, and only their end is shared.
+// Stone Taluses and Moldugas are too much to be moved from here: each game does that itself, and only their life is shared.
+// The bosses of the story are everyone's own.
 #include "client/client.hpp"
 #include "botw/world.hpp"
 

@@ -23,7 +23,8 @@ struct ServerSetup {
     // The usual values of server.cfg. What they mean is said where it is written: main.cpp.
     size_t mostPlayers = 16;
     bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false, friendlyFire = false;
-    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true, helpUp = true, sharedDiscoveries = false;
+    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true;
+    bool helpUp = true, sharedMoon = true, sharedDiscoveries = false;
     double hour = 8;                                       // when the server starts
     std::filesystem::path players = "players";             // the saves; only used without allowClientSaves
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
@@ -76,6 +77,7 @@ public:
     bool Warp(uint32_t player, Place to);
     double Hour() const;
     void SetHour(double hour, bool passed);                // passed: a day ends at midnight, as if they had waited
+    bool SetMoon();                                        // a blood moon tonight. False: SharedBloodMoon or SharedTime is off
     void SetWeather(uint8_t weather);                      // for all, everywhere; kNatural: as the game wants
 
 private:
@@ -92,6 +94,9 @@ private:
     uint16_t RuleBits() const;
     void SendTime(uint32_t to, bool passed);
     void TellTime();
+    void SendMoon(uint32_t to);
+    void Midnight();
+    bool TakeMoon(Peer& p, Reader& fields);
     void SendWeather(uint32_t to, uint8_t climate, uint8_t weather);
     void LeaveClimate(Peer& p);
     void WeatherAnew();
@@ -166,6 +171,9 @@ private:
     Hidden m_NoName, m_NoPlace;
     double m_Hour;                                         // at m_HourAt
     uint64_t m_HourAt, m_TimeTold = 0;
+    double m_HourSeen = 0;                                 // at the last look: earlier than now, unless it is another day
+    bool m_Moon = false;                                   // a blood moon tonight
+    uint64_t m_LastMoon = 0;
     uint8_t m_Weather = kNatural;                          // for all, from an addon
     struct ClimateNow { uint32_t who; uint8_t weather; };
     std::map<uint8_t, ClimateNow> m_Climates;              // where someone is, and whose game says what the weather is there

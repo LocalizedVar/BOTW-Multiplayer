@@ -61,6 +61,7 @@ Server::Server(ServerSetup setup) : m_Setup(std::move(setup)), m_Accounts(m_Setu
     sockets::Begin();
     m_Hour = m_Setup.hour;
     m_HourAt = Now();
+    m_HourSeen = m_Hour;
 }
 
 Server::~Server() {
@@ -166,6 +167,7 @@ void Server::Step(int waitMs) {
         m_Peers[i].reset();
     }
     std::erase(m_Peers, nullptr);
+    if (!Players()) m_Moon = false;                        // their games go on without us: who comes back with one tonight says so
     if (all[0].revents) Accept();                          // last: `all` and `m_Peers` belong together above
 }
 
@@ -238,6 +240,7 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
         case Kind::Warp: return TakeWarp(p, fields);
         case Kind::Time: return TakeTime(p, fields);
         case Kind::Weather: return TakeWeather(p, fields);
+        case Kind::Moon: return TakeMoon(p, fields);
         case Kind::Health: return TakeHealth(p, fields);
         case Kind::Down: return TakeDown(p, fields);
         case Kind::HelpUp: return TakeHelpUp(p, fields);

@@ -53,12 +53,13 @@ bool MayThink(uintptr_t actor) {                           // on several of the 
     return true;
 }
 
-bool Moves(const char* name) {
+enum Shares { kNothing, kLife, kAll };                      // kLife: each game moves its own
+Shares What(const char* name) {
     static constexpr const char* kKinds[] = {"Bokoblin", "Moriblin", "Lizalfos", "Wizzrobe", "Chuchu", "Keese",
                                              "Octarock", "Lynel", "Giant", "Guardian", "Assassin_Junior", "Assassin_Middle"};
-    if (!ui::StartsWith(name, "Enemy_")) return false;
-    for (const char* k : kKinds) if (ui::StartsWith(name + 6, k)) return true;
-    return false;
+    if (!ui::StartsWith(name, "Enemy_")) return kNothing;
+    for (const char* k : kKinds) if (ui::StartsWith(name + 6, k)) return kAll;
+    return ui::StartsWith(name + 6, "Golem") || ui::StartsWith(name + 6, "Sandworm") ? kLife : kNothing;
 }
 
 Enemy* Find(uint32_t number, int life) {                   // or a new one; null: too many
@@ -120,8 +121,8 @@ void Describe(mp::Mob& m, uintptr_t actor, const Enemy& e, bool ask) {
     mp::Copy(m.does, botw::AnimationOf(actor));
 }
 
-// One enemy, for one frame. True if the server is to hear of it: it is ours, or should become ours (`ask`).
-bool Look(uintptr_t actor, uint32_t number, const Spot& link, const players::Seen* seen, unsigned others, uint64_t now, uint64_t upTo,
+// One enemy, for one frame. `moves`: it goes where it goes in its owner's game. True if the server is to hear of it: it is ours, or should become ours (`ask`).
+bool Look(uintptr_t actor, uint32_t number, bool moves, const Spot& link, const players::Seen* seen, unsigned others, uint64_t now, uint64_t upTo,
           Enemy*& e, bool& ask) {
     const int* life = botw::LifeOf(actor);
     const float far = Of(actor).Far(link);
@@ -142,13 +143,13 @@ bool Look(uintptr_t actor, uint32_t number, const Spot& link, const players::See
     ask = ours;
     if (follows) {
         if (told.news && (!e->hit || now - e->hit > kOwnLife)) SetLife(*e, actor, told.last.life);
-        Follow(*e, actor, told, now);
+        if (moves) Follow(*e, actor, told, now);
         const Spot at = Of(actor);
         // Clearly nearer to this player: two thirds of the other's way and 3 metres less. Or it would go to and fro between two who stand side by side.
         for (unsigned i = 0; i < others; ++i) if (seen[i].number == told.whose) ask = far * 2.25f + 9 < at.Far(seen[i].x, seen[i].y, seen[i].z);
     } else if (e->follows) e->does[0] = 0;
     e->follows = follows;
-    g_Still[e - g_Enemies] = follows ? number : 0;
+    g_Still[e - g_Enemies] = follows && moves ? number : 0;
     return others && (!follows || ask) && now - e->sent >= kTellEvery;
 }
 
@@ -199,10 +200,11 @@ void Frame(const botw::Matrix& link, uint64_t upTo) {
     for (Enemy& e : g_Enemies) e.there = false;
     if (shared) botw::EachActor([&](uintptr_t a) {
         const uint32_t number = botw::MapNumberOf(a);
-        if (!number || !Moves(botw::NameOf(a)) || shared_world::IsGone(number)) return;
+        Shares what;
+        if (!number || (what = What(botw::NameOf(a))) == kNothing || shared_world::IsGone(number)) return;
         Enemy* e = nullptr;
         bool ask = false;
-        if (!Look(a, number, Of(link), seen, others, now, upTo, e, ask) || tell == mp::kMaxMobs) return;
+        if (!Look(a, number, what == kAll, Of(link), seen, others, now, upTo, e, ask) || tell == mp::kMaxMobs) return;
         e->sent = now;
         Describe(s_Tell[tell++], a, *e, ask);
     });

@@ -115,6 +115,7 @@ void Console::Draw(Canvas& c, mp::Client& client, uint16_t rules) {
                   {"Flurry rush and slow time near other players", !(rules & mp::kPvP) || (rules & mp::kPvPSlowTime)},
                   {"Items, enemies and boxes are shared", (rules & mp::kSharedWorld) != 0},
                   {"The same time of day for all", (rules & mp::kSharedTime) != 0},
+                  {"A blood moon is one for all", (rules & mp::kSharedMoon) != 0},
                   {"The same weather for all in one region", (rules & mp::kSharedWeather) != 0},
                   {"Friends can help each other up", (rules & mp::kHelpUp) != 0},
                   {"Shrines and towers are found for all", (rules & mp::kSharedDiscoveries) != 0}};
