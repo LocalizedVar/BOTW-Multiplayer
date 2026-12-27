@@ -7,6 +7,8 @@
 
 namespace mp {
 
+inline std::string Utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return {s.begin(), s.end()}; }     // string() fails for some letters
+
 class Config {
 public:
     explicit Config(std::filesystem::path file) : m_File(std::move(file)) { Read(); }

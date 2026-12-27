@@ -4,6 +4,8 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include "config.hpp"
+#include "known.hpp"
 #include "../shared/sockets.hpp"
 
 namespace mp {
@@ -13,16 +15,20 @@ constexpr size_t kMostWaiting = 1024 * 1024;               // of a player who do
 constexpr size_t kSaveAhead = 128 * 1024;                  // of a save, on its way to a player
 constexpr size_t kMostSaved = 16 * 1024 * 1024;            // of one player, in one go
 constexpr float kInSight = 250;                            // metres: further away nobody sees how someone stands
-constexpr size_t kMostChests = 10000;                      // the game has about 1700
 constexpr uint64_t kClaimMs = 30000;                       // to open a chest once one has begun
 constexpr size_t kMostGone = 8000;                         // things of the map: half a megabyte for a player who joins
 constexpr uint64_t kGoneMs = 168 * 60000;                  // between two blood moons, when the game puts them back
 constexpr uint64_t kMobMs = 1500, kHitMs = 6000;           // without a word an enemy is free; who has hit it keeps it that long
 constexpr size_t kMostMobs = 4000, kMostLoose = 300;
-constexpr uint64_t kLooseMs = 20 * 60000, kStrikeMs = 150;
+constexpr uint64_t kLooseMs = 20 * 60000;
+constexpr uint64_t kStrikeMs = 150;                        // between two blows for the same player
+constexpr int kMostStruck = 16;                            // at once: as many as the mod shows
 constexpr int kMostHurt = 120;                             // quarter hearts
 constexpr int kMostWrong = 5;                              // passwords from one address; then it has to wait
 constexpr uint64_t kWrongMs = 60000;
+constexpr int kMostNew = 10;                               // new players from one address in an hour: each gets a folder
+constexpr uint64_t kNewMs = 60 * 60000;
+constexpr size_t kMostKnocking = 8;                        // connections from one address that aren't in yet
 
 uint64_t Now() {
     using namespace std::chrono;
@@ -32,6 +38,12 @@ uint64_t Now() {
 bool InSight(const Place& a, const Place& b) {
     const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
     return strcmp(a.map, b.map) == 0 && x * x + y * y + z * z < kInSight * kInSight;
+}
+
+uint32_t NumberOf(const char* thing) {                     // the one at the end of its name; the name is checked before
+    uint64_t n = 0;
+    for (const char* p = thing; *p; ++p) n = *p >= '0' && *p <= '9' && n <= UINT32_MAX ? n * 10 + static_cast<uint64_t>(*p - '0') : *p >= '0' && *p <= '9' ? n : 0;
+    return n <= UINT32_MAX ? static_cast<uint32_t>(n) : 0;
 }
 
 bool SameName(const std::string& a, const std::string& b) {
@@ -54,7 +66,7 @@ struct Server::Peer {
     std::string pose;
     bool dressed = false;
     Look look{};
-    uint64_t struck = 0;                                   // when it last hurt someone
+    std::map<uint32_t, uint64_t> struck;                   // whom it has hurt, and when last
     SaveFiles toSend, arriving;
     std::string file;                                      // of `arriving`, the one that is coming
     size_t sent = 0, fileSize = 0, arrived = 0;
@@ -129,11 +141,12 @@ void Server::Accept() {
         sockets::Length size = sizeof(from);
         const sockets::Socket s = accept(static_cast<sockets::Socket>(m_Listener), reinterpret_cast<sockaddr*>(&from), &size);
         if (s == sockets::kNone) return;
-        if (m_Peers.size() >= m_Setup.mostPlayers + 16) { sockets::Close(s); continue; }
         sockets::DontWait(s);
         sockets::AtOnce(s);
         char text[64] = "?";
         inet_ntop(AF_INET, &from.sin_addr, text, sizeof(text));
+        const auto knocking = std::count_if(m_Peers.begin(), m_Peers.end(), [&](const auto& p) { return !p->number && p->from == text; });
+        if (m_Peers.size() >= m_Setup.mostPlayers + 16 || static_cast<size_t>(knocking) >= kMostKnocking) { sockets::Close(s); continue; }
         auto p = std::make_unique<Peer>();
         p->socket = s;
         p->from = text;
@@ -268,10 +281,7 @@ bool Server::TakeHello(Peer& p, Kind kind, Reader& fields) {
     p.player = player;
     m_Setup.say(p.player + " knocks from " + p.from + " with " + project);
     if (m_Setup.allowClientSaves) return LetIn(p);
-    if (const auto w = m_Wrong.find(p.from); w != m_Wrong.end()) {
-        if (Now() - w->second.last > kWrongMs) m_Wrong.erase(w);
-        else if (w->second.times >= kMostWrong) return Refuse(p, "Too many wrong passwords. Wait a minute.");
-    }
+    if (TooManyWrong(p.from)) return Refuse(p, "Too many wrong passwords. Wait a minute.");
     p.known = m_Accounts.Find(p.player, p.account);
     if (!p.known) { Accounts::Random(p.account.salt, kSalt); p.account.rounds = kRounds; }
     Accounts::Random(p.nonce, kNonce);
@@ -282,10 +292,20 @@ bool Server::TakeHello(Peer& p, Kind kind, Reader& fields) {
     return true;
 }
 
+bool Server::TooManyWrong(const std::string& address) {
+    const auto w = m_Wrong.find(address);
+    if (w != m_Wrong.end() && Now() - w->second.last > kWrongMs) { m_Wrong.erase(w); return false; }
+    return w != m_Wrong.end() && w->second.times >= kMostWrong;
+}
+
 bool Server::TakeLogin(Peer& p, Kind kind, Reader& fields) {
     if (kind == Kind::Register && !p.known) {
         fields.Bytes(p.account.stored.b, 32);
         if (!fields.Done()) return false;
+        Wrong& made = m_New[p.from];
+        if (Now() - made.last > kNewMs) made = {0, Now()};
+        if (made.times >= kMostNew) return Refuse(p, "Too many new players from your address. Try again in an hour.");
+        ++made.times;
         if (!m_Accounts.Add(p.player, p.account)) return Refuse(p, "This name can't be used. Ask the server's owner.");
         m_Setup.say(p.player + " is new here");
         return LetIn(p);
@@ -296,6 +316,7 @@ bool Server::TakeLogin(Peer& p, Kind kind, Reader& fields) {
     fields.Bytes(client, kNonce);
     fields.Bytes(proof.b, 32);
     if (!fields.Done()) return false;
+    if (TooManyWrong(p.from)) return Refuse(p, "Too many wrong passwords. Wait a minute.");       // again: others may have been waiting with it
     if (Proves(proof, p.account.stored, p.player.c_str(), p.nonce, client)) { m_Wrong.erase(p.from); return LetIn(p); }
     if (m_Wrong.size() > 10000) m_Wrong.clear();
     Wrong& w = m_Wrong[p.from];
@@ -370,12 +391,12 @@ void Server::ReadChests() {
     while (std::getline(in, line)) {
         std::istringstream words(line);
         if (!(words >> name)) continue;
-        if (!(words >> item >> who) || !GoodChest(name.c_str()) || !GoodItem(item == "-" ? "" : item.c_str()) || !GoodName(who.c_str())) { ++bad; continue; }
+        if (!(words >> item >> who) || !GoodChest(name.c_str()) || !known::Chest(NumberOf(name.c_str())) || !(item == "-" || known::Item(item.c_str())) || !GoodName(who.c_str())) { ++bad; continue; }
         m_Chests.try_emplace(name, item == "-" ? "" : item, who);
     }
     in.clear();
     if (in.is_open() && in.seekg(-1, std::ios::end) && in.get() != '\n') std::ofstream(m_Setup.chests, std::ios::app) << '\n';      // cut off by an editor
-    if (bad) m_Setup.say(m_Setup.chests.string() + ": " + std::to_string(bad) + " lines make no sense and were skipped");
+    if (bad) m_Setup.say(Utf8(m_Setup.chests) + ": " + std::to_string(bad) + " lines make no sense and were skipped");
 }
 
 // The keys of a shrine are needed by everyone who does it alone. So are two things a quest or a shrine waits for, unless everyone gets them.
@@ -395,7 +416,12 @@ void Server::SendChest(Peer& p, const std::string& name) {
 bool Server::TakeChest(Peer& p, Reader& fields) {
     char name[kMaxChest], item[kMaxThing];
     if (!fields.Name(name) || !fields.Name(item) || !fields.Done() || !GoodChest(name) || !GoodItem(item)) return false;
-    if (m_Chests.contains(name) || m_Chests.size() >= kMostChests) return true;    // opened before, and everyone has been told
+    if (!known::Chest(NumberOf(name))) { m_Setup.say(p.player + " names a chest that the game doesn't have: " + name); return true; }
+    if (!known::Item(item)) {                              // would go into the others' saves
+        if (item[0]) m_Setup.say(p.player + " names something that is in no chest: " + item);
+        item[0] = 0;
+    }
+    if (m_Chests.contains(name) || m_Chests.size() >= kMaxChests) return true;    // opened before, and everyone has been told
     if (!m_Events->Opened(p.number, name, item) || p.leaving) return true;
     m_Chests[name] = {item, p.player};
     m_Claims.erase(name);
@@ -403,7 +429,7 @@ bool Server::TakeChest(Peer& p, Reader& fields) {
     if (!m_Setup.chests.empty()) {
         std::ofstream out(m_Setup.chests, std::ios::app);
         out << name << ' ' << (item[0] ? item : "-") << ' ' << p.player << std::endl;
-        if (!out) m_Setup.say("CAN'T WRITE " + m_Setup.chests.string() + ". Is the disk full?");
+        if (!out) m_Setup.say("CAN'T WRITE " + Utf8(m_Setup.chests) + ". Is the disk full?");
     }
     for (const auto& o : m_Peers) if (o && o->number && !o->leaving && o.get() != &p) SendChest(*o, name);
     return true;
@@ -420,7 +446,7 @@ bool Server::TakeClaim(Peer& p, Reader& fields) {
     const auto claim = m_Claims.find(name);
     bool yours = chest == m_Chests.end() || SameName(chest->second.who, p.player);          // their own again, with an older save
     if (yours && claim != m_Claims.end()) yours = claim->second.who == p.number || !Find(claim->second.who) || Now() - claim->second.since > kClaimMs;
-    if (yours && (claim != m_Claims.end() || m_Claims.size() < kMostChests)) m_Claims[name] = {p.number, Now()};
+    if (yours && (claim != m_Claims.end() || m_Claims.size() < kMaxChests)) m_Claims[name] = {p.number, Now()};
     Writer m(Kind::Claim);
     m.Text(name).U8(yours);
     Send(p, m);
@@ -488,8 +514,11 @@ bool Server::TakeStrike(Peer& p, Reader& fields) {
     const uint8_t down = fields.U8();
     if (!fields.Done()) return false;
     Peer* o = Find(whom);
-    if (!m_Setup.pvp || !hurt || !o || o == &p || o->leaving || !o->placed || !p.placed || !InSight(o->place, p.place) || Now() - p.struck < kStrikeMs) return true;
-    p.struck = Now();
+    if (!m_Setup.pvp || !hurt || !o || o == &p || o->leaving || !o->placed || !p.placed || !InSight(o->place, p.place)) return true;
+    const uint64_t now = Now();                            // one blow can reach several, but each of them only once
+    std::erase_if(p.struck, [&](const auto& s) { return now - s.second >= kStrikeMs; });
+    if (p.struck.contains(whom) || p.struck.size() >= kMostStruck) return true;
+    p.struck[whom] = now;
     Writer m(Kind::Strike);
     m.U32(p.number).U16(static_cast<uint16_t>(hurt)).U8(down != 0);
     Send(*o, m);
@@ -502,12 +531,17 @@ bool Server::TakeDrop(Peer& p, Reader& fields) {
     if (!fields.One(t) || !fields.Done()) return false;
     if (!m_Setup.sharedWorld) return true;
     for (const auto& [number, l] : m_Loose) if (l.who == p.number && l.theirs == theirs) return true;      // told twice
-    if (m_Loose.size() >= kMostLoose) {                    // the oldest makes room
+    if (m_Loose.size() >= kMostLoose) {                    // the oldest one of whoever has dropped most makes room
+        std::map<uint32_t, size_t> count;
+        for (const auto& [number, l] : m_Loose) ++count[l.who];
+        const uint32_t most = std::max_element(count.begin(), count.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+        const auto goes = std::find_if(m_Loose.begin(), m_Loose.end(), [&](const auto& l) { return l.second.who == most; });
         Writer old(Kind::Taken);
-        old.U32(m_Loose.begin()->first).U32(0);
+        old.U32(goes->first).U32(0);
         SendAll(0, old);
-        m_Loose.erase(m_Loose.begin());
+        m_Loose.erase(goes);
     }
+    Tame(t);
     const uint32_t number = m_NextLoose++;
     m_Loose[number] = {p.number, theirs, t, Now()};
     Writer m(Kind::Drop);
@@ -530,6 +564,7 @@ void Server::Forget() {
     const uint64_t now = Now();
     if (now - m_Forgot < 5000) return;
     m_Forgot = now;
+    std::erase_if(m_New, [&](const auto& n) { return now - n.second.last > kNewMs; });
     std::erase_if(m_Claims, [&](const auto& c) { return now - c.second.since > kClaimMs; });
     std::erase_if(m_Gone, [&](const auto& g) { return now - g.second > kGoneMs; });
     std::erase_if(m_Mobs, [&](const auto& m) { return now - m.second.heard > 60000; });
@@ -599,10 +634,12 @@ bool Server::TakeSave(Peer& p, Kind kind, Reader& fields) {
     bool wanted = true;
     for (const auto& [name, content] : files) wanted = wanted && m_Events->Saving(p.number, name, content);
     if (p.leaving) return true;
-    if (!wanted) m_Setup.say(p.player + "'s save was turned down by a plugin");
-    else if (!m_Accounts.Keep(p.player, files)) { m_Setup.say("CAN'T WRITE the save of " + p.player + ". Is the disk full?"); Say(p.number, "The server couldn't keep your save!"); return true; }
-    else m_Setup.say(p.player + " saved, " + std::to_string(files.size()) + " files");
-    Writer m(Kind::SaveKept);
+    const bool kept = wanted && m_Accounts.Keep(p.player, files);
+    if (kept) m_Setup.say(p.player + " saved, " + std::to_string(files.size()) + " files");
+    else if (wanted) m_Setup.say("CAN'T WRITE the save of " + p.player + ". Is the disk full?");
+    else m_Setup.say(p.player + "'s save was turned down by a plugin");
+    Writer m(kept ? Kind::SaveKept : Kind::SaveNotKept);
+    if (!kept) m.U8(wanted).Text(wanted ? "The server couldn't keep your save! It is sent again soon." : "The server doesn't want this save. It was not kept!");
     Send(p, m);
     return true;
 }

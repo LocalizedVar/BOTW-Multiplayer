@@ -34,7 +34,7 @@ def visual_c(sources, exe, more=''):
     with tempfile.TemporaryDirectory() as tmp:
         bat = os.path.join(tmp, 'build.bat')
         with open(bat, 'w') as f:
-            f.write(f'@call "{vc[-1]}" >nul 2>nul\n@cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX '
+            f.write(f'@call "{vc[-1]}" >nul 2>nul\n@cl /nologo /std:c++20 /utf-8 /EHsc /O2 /W4 /WX /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX '
                     + ' '.join(f'"{os.path.join(HERE, s)}"' for s in sources) + f' /Fe:"{exe}" /Fo:"{tmp}\\\\" {more} ws2_32.lib bcrypt.lib\n')
         r = subprocess.run(['cmd', '/c', bat], capture_output=True, text=True, cwd=tmp)
     if r.returncode:

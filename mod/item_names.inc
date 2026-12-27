@@ -1,4 +1,4 @@
-// Made by gen_item_names.py: all that lies in chests, and what the game calls it.
+// Made by tools/gen_item_names.py: all that lies in chests, and what the game calls it.
 {"Armor_001_Lower", "Hylian Trousers"},
 {"Armor_001_Upper", "Hylian Tunic"},
 {"Armor_005_Head", "Cap of the Wild"},

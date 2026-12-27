@@ -98,6 +98,8 @@ private:
     uint32_t m_NextNumber = 1;
     std::vector<std::unique_ptr<Peer>> m_Peers;
     struct Wrong { int times = 0; uint64_t last = 0; };
+    bool TooManyWrong(const std::string& address);
+    std::map<std::string, Wrong> m_New;                    // new players, by address; `last` is when the first of them came
     struct Chest { std::string item, who; };
     std::map<std::string, Chest> m_Chests;                 // opened ones, and by whom first
     struct Claimed { uint32_t who; uint64_t since; };

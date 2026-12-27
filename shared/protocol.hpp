@@ -9,7 +9,7 @@
 
 namespace mp {
 
-inline constexpr uint16_t kProtocol = 4;                   // raise it when a message changes
+inline constexpr uint16_t kProtocol = 5;                   // raise it when a message changes
 inline constexpr uint16_t kDefaultPort = 26190;
 inline constexpr uint32_t kMagic = 0x57544F42;             // "BOTW"
 inline constexpr size_t kMaxFrame = 16 * 1024;                  // kind and fields
@@ -17,6 +17,7 @@ inline constexpr size_t kMaxText = 255;
 inline constexpr size_t kMaxName = 16;                     // of a player: letters, digits, _ and -
 inline constexpr size_t kMaxPose = 512;                    // bytes
 inline constexpr size_t kMaxThing = 40, kMaxChest = 64;    // with the 0 at the end
+inline constexpr size_t kMaxChests = 2048;                 // the game has about 1600
 inline constexpr size_t kMaxMobs = 24;                     // in one message
 inline constexpr size_t kChunk = 8 * 1024;                 // of a file, in one message
 inline constexpr size_t kMaxSaveFile = 4 << 20, kMaxSaveFiles = 64;
@@ -55,6 +56,7 @@ enum class Kind : uint8_t {
     SaveData = 21,   // both: bytes, until the size is reached
     SaveEnd = 22,    // both: u32 how many files. Only now they count
     SaveKept = 23,   // s: they are on the disk
+    SaveNotKept = 29,// s: u8 1 = try again later, 0 = the server doesn't want this one; text why
 
     // Enemies. One player's game moves each of them; the server says whose: the last one to hit it, else who took it first.
     Mobs = 24,       // c: u8 how many, then that many Mob; s: u32 whose, the same
@@ -153,6 +155,13 @@ inline bool GoodLoose(const char* s) {
         "Weapon_Bow_", "Weapon_Shield_", "PutRupee", "Obj_Arrow", "Obj_FireArrow", "Obj_IceArrow", "Obj_ElectricArrow", "Obj_BombArrow", "Obj_AncientArrow", "Obj_FireWoodBundle"};
     for (const char* kind : kKinds) if (names::Begins(s, kind)) return true;
     return false;
+}
+// What a weapon that lies around may have at most: what the game itself gives, with its best bonus.
+inline void Tame(Thing& t) {
+    constexpr uint32_t kMostLife = 120000, kAttackOrGuard = 0x101, kMostOfThese = 60, kMostBy = 40000;     // life and bonuses in hundredths, thousandths
+    if (t.life > kMostLife) t.life = kMostLife;
+    const uint32_t most = t.power & kAttackOrGuard ? kMostOfThese : kMostBy;
+    if (t.powerBy > most) t.powerBy = most;
 }
 inline bool GoodItem(const char* s) { return names::Plain(s, kMaxThing); }
 

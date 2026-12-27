@@ -1,5 +1,8 @@
 #pragma once
 // What the server keeps of a player when AllowClientSaves is false: players/<name>/account.txt and players/<name>/save/.
+//
+// A new save is put together in save.new, with the files that haven't changed, and then the folders change places: save to save.old, save.new to
+// save. Wherever the server is stopped on the way, there is always one whole save: see Repair().
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -22,6 +25,7 @@ public:
 
 private:
     std::filesystem::path Of(const std::string& player) const;
+    static void Repair(const std::filesystem::path& player);                               // after a change of folders that wasn't finished
     std::filesystem::path m_Folder;
 };
 

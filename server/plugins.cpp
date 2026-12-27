@@ -33,7 +33,8 @@ void Close(Library l) { dlclose(l); }
 
 struct Plugins::Plugin {
     Library dll = nullptr;
-    std::string file, folder;
+    std::string file, folder;                              // UTF-8, for people and plugins
+    std::filesystem::path home;                            // the folder
     std::unique_ptr<Config> config;                        // made when it is first asked for
     MpPlugin does{};
     std::string Name() const { return does.name ? does.name : file; }
@@ -49,12 +50,12 @@ Plugins::Plugin& Of(void* self) { return *static_cast<Plugins::Plugin*>(self); }
 void Log(void* self, const char* line) { g_Say("[" + Of(self).Name() + "] " + line); }
 const char* Setting(void* self, const char* key, const char* usual) {
     Plugins::Plugin& p = Of(self);
-    if (!p.config) p.config = std::make_unique<Config>(std::filesystem::path(p.folder) / "config.cfg");
+    if (!p.config) p.config = std::make_unique<Config>(p.home / "config.cfg");
     return p.config->Text(key, usual).c_str();
 }
 const char* Folder(void* self) {
     std::error_code e;
-    std::filesystem::create_directories(Of(self).folder, e);
+    std::filesystem::create_directories(Of(self).home, e);
     return Of(self).folder.c_str();
 }
 int Players(uint32_t* numbers, int most) {
@@ -104,8 +105,9 @@ size_t Plugins::Load() {
     std::sort(files.begin(), files.end());                 // always the same order
     for (const auto& file : files) {
         auto p = std::make_unique<Plugin>();
-        p->file = file.stem().string();
-        p->folder = (m_Folder / file.stem()).string();
+        p->file = Utf8(file.stem());
+        p->home = m_Folder / file.stem();
+        p->folder = Utf8(p->home);
         p->does.self = p.get();
         p->dll = Open(std::filesystem::absolute(file, e));
         if (!p->dll) { g_Say("plugin " + p->file + ": " + WhyNot()); continue; }

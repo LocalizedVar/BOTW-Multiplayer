@@ -21,7 +21,10 @@ if len(sys.argv) < 2:
 
 
 def part(name):                                            # every part is a program of its own, so they can run at once
-    r = subprocess.run([exe, name, os.path.join(FOLDER, 'plugins')], timeout=90, capture_output=True, text=True)
+    try:
+        r = subprocess.run([exe, name, os.path.join(FOLDER, 'plugins')], timeout=90, capture_output=True, text=True)
+    except subprocess.TimeoutExpired as e:
+        return f'-- {name}\n{(e.stdout or b"").decode(errors="replace")}FAIL  not finished after 90 seconds\n', 1
     return f'-- {name}\n{r.stdout}{r.stderr}', r.returncode
 
 

@@ -6,7 +6,7 @@ namespace mp {
 namespace {
 
 std::string Trim(const std::string& s) {
-    const size_t a = s.find_first_not_of(" \t\r\xEF\xBB\xBF"), b = s.find_last_not_of(" \t\r");
+    const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 std::string Lower(std::string s) {
@@ -18,7 +18,9 @@ std::string Lower(std::string s) {
 
 void Config::Read() {
     std::ifstream in(m_File);
-    for (std::string line; std::getline(in, line);) {
+    bool first = true;
+    for (std::string line; std::getline(in, line); first = false) {
+        if (first && line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);                 // what Windows' editor puts before UTF-8
         line = Trim(line);
         const size_t e = line.find('=');
         if (line.empty() || line[0] == '#' || e == std::string::npos) continue;

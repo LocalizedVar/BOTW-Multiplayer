@@ -44,12 +44,12 @@ struct Running {                                           // a server on its ow
         return s;
     }
     explicit Running(uint16_t port = 0, unsigned helloMs = 10000, unsigned silenceMs = 30000, size_t most = 64) : Running(Usual(port, helloMs, silenceMs, most)) {}
-    explicit Running(ServerSetup s, const char* folder = nullptr, Events* events = nullptr) {
+    explicit Running(ServerSetup s, const std::filesystem::path& folder = {}, Events* events = nullptr) {
         s.say = [this](const std::string& l) { std::lock_guard g(lock); log += l + "\n"; };
         server = std::make_unique<Server>(s);
         std::string why;
         if (!server->Start(why)) { printf("FAIL  server: %s\n", why.c_str()); ++g_Fails; }
-        if (folder) { plugins = std::make_unique<Plugins>(*server, folder, s.say); plugins->Load(); }
+        if (!folder.empty()) { plugins = std::make_unique<Plugins>(*server, folder, s.say); plugins->Load(); }
         if (events) server->Listen(events);
         thread = std::thread([this] { while (!stop) { server->Step(20); players = server->Players(); } });
     }
@@ -74,7 +74,7 @@ struct Playing final : WorldEvents {                       // a client on its ow
         client.setup.port = port;
         strcpy_s(client.setup.project, "Test 1");
         strcpy_s(client.setup.player, name);
-        client.setup.pingMs = 50; client.setup.firstRetryMs = 50; client.setup.lastRetryMs = 200; client.setup.silenceMs = 600;
+        client.setup.pingMs = 50; client.setup.firstRetryMs = 50; client.setup.lastRetryMs = 200; client.setup.silenceMs = 600; client.setup.saveAgainMs = 100;
         thread = std::thread([this] { s_Me = this; client.Run(); });
     }
     ~Playing() { client.Stop(); thread.join(); }
@@ -238,7 +238,7 @@ static void Chests(const std::filesystem::path& home) {
     Check(none, "other flags of the game are none");
     ServerSetup setup;
     setup.port = 0; setup.chests = home / "chests.txt";
-    const char *ore = "MainField_TBox_Field_Stone_11", *key = "CDungeon_TBox_Dungeon_Stone_12", *maracas = "MainField_TBox_Field_Wood_13", *last = "MainField_TBox_Field_Stone_14", *empty = "MainField_TBox_Field_Stone_15";
+    const char *ore = "MainField_TBox_Field_Stone_246237684", *key = "CDungeon_TBox_Dungeon_Stone_246330360", *maracas = "MainField_TBox_Field_Wood_249226348", *last = "MainField_TBox_Field_Stone_257076453", *empty = "MainField_TBox_Field_Stone_262007905";
     {
         Running s(setup);
         const uint16_t p = s.server->Port();
@@ -247,10 +247,10 @@ static void Chests(const std::filesystem::path& home) {
         a.client.Opened(ore, "Item_Ore_E"); a.client.Opened(key, "KeySmall"); a.client.Opened(maracas, "Obj_Maracas"); a.client.Opened("IsPlayed_Demo_1", "x");
         Check(Until([&] { return b.Got((std::string(ore) + "=/Zelda;").c_str()); }), "a chest is opened for the others, without what was in it");
         b.client.Opened(ore, "Item_Ore_E"); b.client.Opened(last, "PutRupee_Red");
-        Check(Until([&] { return a.Got("Stone_14=/Sidon"); }) && !a.Got("Stone_11"), "who opens one that is open changes nothing");
-        Check(!b.Got("Stone_12") && !b.Got("Wood_13"), "keys of shrines and what a quest needs stay for everyone");
+        Check(Until([&] { return a.Got("Stone_257076453=/Sidon"); }) && !a.Got("Stone_246237684"), "who opens one that is open changes nothing");
+        Check(!b.Got("Stone_246330360") && !b.Got("Wood_249226348"), "keys of shrines and what a quest needs stay for everyone");
         Playing c(p, "Impa");
-        Check(Until([&] { return c.Got("Stone_14="); }) && c.Got("Stone_11=/Zelda"), "who comes later hears of all");
+        Check(Until([&] { return c.Got("Stone_257076453="); }) && c.Got("Stone_246237684=/Zelda"), "who comes later hears of all");
     }
     std::ofstream(home / "chests.txt", std::ios::app) << "nonsense\n" << empty << " - Impa";
     setup.sharedProgression = true;
@@ -259,13 +259,13 @@ static void Chests(const std::filesystem::path& home) {
         const uint16_t p = s.server->Port();
         Check(s.Said("1 lines make no sense"), "a broken line in chests.txt is reported");
         Playing a(p, "Zelda"), b(p, "Sidon");
-        Check(Until([&] { return b.Got("Wood_13=Obj_Maracas/Zelda;"); }) && b.Got("Stone_11=Item_Ore_E/Zelda;") && b.Got("Stone_15=/Impa;") && !b.Got("Stone_12"), "with SharedProgression they get what was in it, also after a new start");
-        Check(Until([&] { return a.Got("Stone_14=PutRupee_Red/Sidon"); }) && !a.Got("Stone_11"), "nobody is told of their own");
-        a.client.Opened("MainField_TBox_Field_Stone_16", "Item_Ore_F");
-        Until([&] { return b.Got("Stone_16="); });
+        Check(Until([&] { return b.Got("Wood_249226348=Obj_Maracas/Zelda;"); }) && b.Got("Stone_246237684=Item_Ore_E/Zelda;") && b.Got("Stone_262007905=/Impa;") && !b.Got("Stone_246330360"), "with SharedProgression they get what was in it, also after a new start");
+        Check(Until([&] { return a.Got("Stone_257076453=PutRupee_Red/Sidon"); }) && !a.Got("Stone_246237684"), "nobody is told of their own");
+        a.client.Opened("MainField_TBox_Field_Stone_266157088", "Item_Ore_F");
+        Until([&] { return b.Got("Stone_266157088="); });
         std::ifstream in(setup.chests);
         const std::string all(std::istreambuf_iterator<char>(in), {});
-        Check(all.find("Stone_15 - Impa\nMainField_TBox_Field_Stone_16 Item_Ore_F Zelda\n") != std::string::npos, "new ones get a line of their own, even if the last line was cut off");
+        Check(all.find("Stone_262007905 - Impa\nMainField_TBox_Field_Stone_266157088 Item_Ore_F Zelda\n") != std::string::npos, "new ones get a line of their own, even if the last line was cut off");
     }
     {
         auto s = std::make_unique<Running>();
@@ -277,7 +277,9 @@ static void Chests(const std::filesystem::path& home) {
         a.client.Opened(ore, "Item_Ore_E");
         s = std::make_unique<Running>(p);
         Playing b(p, "Sidon");
-        Check(Until([&] { return b.Got("Stone_11"); }), "one that was opened while the server was away is told later");
+        Check(Until([&] { return b.Got("Stone_246237684"); }), "one that was opened while the server was away is told later");
+        a.client.Opened("MainField_TBox_Field_Stone_1", "Item_Ore_E"); a.client.Opened("MainField_TBox_Field_Stone_246330360", "Armor_999_Head");
+        Check(Until([&] { return b.Got("Stone_246330360=/Zelda"); }) && !b.Got("Stone_1=") && s->Said("in no chest: Armor_999_Head"), "a chest the game doesn't have is nobody's, and what lies in none isn't passed on");
         Writer bad(Kind::Opened);
         bad.Text("IsGet_PlayerStole2_1").Text("x");
         Check(Gone(Raw(p, Hello(kProtocol) + std::string(reinterpret_cast<const char*>(bad.Frame()), bad.Size()))), "who names something that is no chest is sent away");
@@ -292,10 +294,10 @@ static bool Refused(uint16_t p, Writer& w) { return Gone(Raw(p, Hello(kProtocol)
 static void Things() {
     bool good = true, none = true;
     for (const char* n : {"MainField_Weapon_Lsword_032_3793099266", "MainField_Barrel_3864248122", "MainField_Kibako_Contain_01_12", "MainField_Enemy_Bokoblin_Junior_904172580", "CDungeon_Enemy_Guardian_Mini_Junior_1", "MainField_Item_Fruit_A_7", "MainField_Pot_9"}) good = good && GoodThing(n);
-    for (const char* n : {"", "MainField", "MainField_1", "Weapon_Sword_001", "MainField_TBox_Field_Stone_11", "MainField_Enemy_SiteBoss_Bow_Castle_5", "MainField_Enemy_GanonBeast_5", "IsGet_Obj_1", "MainField_Npc_King_4", "MainField_Weapon_Sword_070_5", "MainField_Barrel_12345678901", "MainField_Bar rel_1"}) none = none && !GoodThing(n);
+    for (const char* n : {"", "MainField", "MainField_1", "Weapon_Sword_001", "MainField_TBox_Field_Stone_246237684", "MainField_Enemy_SiteBoss_Bow_Castle_5", "MainField_Enemy_GanonBeast_5", "IsGet_Obj_1", "MainField_Npc_King_4", "MainField_Weapon_Sword_070_5", "MainField_Barrel_12345678901", "MainField_Bar rel_1"}) none = none && !GoodThing(n);
     Check(good && none, "names of things that can be gone for all, and of what can't");
     Check(GoodLoose("Item_Fruit_A") && GoodLoose("Weapon_Shield_025") && !GoodLoose("Weapon_Lsheath_033") && !GoodLoose("Weapon_Quiver_001") && !GoodLoose("Item_Conductor") && !GoodLoose("Enemy_Bokoblin_Junior") && !GoodLoose(""), "names of things that can lie around");
-    const char *axe = "MainField_Weapon_Lsword_032_3793099266", *barrel = "MainField_Barrel_3864248122", *chest = "MainField_TBox_Field_Stone_11";
+    const char *axe = "MainField_Weapon_Lsword_032_3793099266", *barrel = "MainField_Barrel_3864248122", *chest = "MainField_TBox_Field_Stone_246237684";
     Running s;
     const uint16_t p = s.server->Port();
     Playing a(p, "Zelda"), b(p, "Sidon");
@@ -308,11 +310,11 @@ static void Things() {
     a.client.Claim(chest);
     Until([&] { return a.Heard("claim"); });
     b.client.Claim(chest);
-    Check(Until([&] { return a.Heard("Stone_11 1;") && b.Heard("Stone_11 0;"); }), "only the first to open a chest gets what is in it");
+    Check(Until([&] { return a.Heard("Stone_246237684 1;") && b.Heard("Stone_246237684 0;"); }), "only the first to open a chest gets what is in it");
     a.client.Opened(chest, "Item_Ore_E");
-    Until([&] { return b.Got("Stone_11"); });
+    Until([&] { return b.Got("Stone_246237684"); });
     a.client.Claim(chest);
-    Check(Until([&] { return a.Times("Stone_11 1;") == 2; }), "who has opened it may do so again, with an older save");
+    Check(Until([&] { return a.Times("Stone_246237684 1;") == 2; }), "who has opened it may do so again, with an older save");
     const uint32_t zelda = a.client.Number(), sidon = b.client.Number();
     char text[100];
     Thing sword = Lying("Weapon_Sword_001", 5, 1200);
@@ -333,6 +335,17 @@ static void Things() {
     {
         Playing c(p, "Impa");
         Check(Until([&] { return c.Heard("drop 2"); }) && c.Heard("gone MainField_Weapon_Lsword_032_3793099266 0;") && c.Heard(barrel) && !c.Heard("drop 1"), "who comes later hears of what is gone and what lies around");
+    }
+    {
+        Playing c(p, "Ganon");
+        Until([&] { return c.Heard("rules"); });
+        Thing much = Lying("Weapon_Sword_002", 7, 4000000000u);
+        much.power = 1; much.powerBy = 4000000000u;
+        c.client.Drop(1, much);
+        Check(Until([&] { return a.Heard("Weapon_Sword_002 7 120000;power 1 60;"); }), "a weapon isn't stronger than any in the game");
+        for (uint32_t i = 2; i < 400; ++i) { c.client.Drop(i, Lying("Item_Fruit_B", 8)); if (i % 20 == 0) net::Sleep(40); }
+        Until([&] { return a.Times("Item_Fruit_B") == 398; });
+        Check(a.Times("Item_Fruit_B") == 398 && !a.Heard("taken 2 by") && a.Heard("taken 3 by 0"), "who drops very much only pushes out their own");
     }
     Writer tag(Kind::Gone), ganon(Kind::Drop), cut(Kind::Mobs), many(Kind::Mobs);
     tag.Text("MainField_LinkTagAnd_5");
@@ -390,11 +403,23 @@ static void Fights() {
     net::Sleep(200);
     b.client.Strike(zelda, 60000, false);
     Check(Until([&] { return a.Times("struck") == 2; }) && a.Heard("-120 0;"), "not harder than anyone can hit");
+    {
+        Playing near(p, "Mipha");
+        Until([&] { return near.Heard("rules"); });
+        near.client.At(At("MainField", 21));
+        Until([&] { return See(b.client, "Mipha").placed; });
+        net::Sleep(200);
+        const int before = a.Times("struck");
+        b.client.Strike(zelda, 5, true); b.client.Strike(near.client.Number(), 5, true); b.client.Strike(near.client.Number(), 5, true);
+        Check(Until([&] { return a.Times("struck") == before + 1 && near.Heard("struck"); }), "one blow hurts everyone it reaches");
+        net::Sleep(100);
+        Check(near.Times("struck") == 1, "but each of them once");
+    }
     net::Sleep(200);
     for (int i = 0; i < 50; ++i) b.client.Strike(zelda, 1, false);
     far.client.Strike(zelda, 1, false); a.client.Strike(zelda, 1, false); a.client.Strike(999, 1, false);
     net::Sleep(200);
-    Check(a.Times("struck") <= 4 && s.players == 3, "nor faster, nor from far away");
+    Check(a.Times("struck") <= 5 && s.players == 3, "nor faster, nor from far away");
 }
 
 // ---- logins and saves ------------------------------------------------------
@@ -448,6 +473,7 @@ static ServerSetup Keeping(const std::filesystem::path& home, uint16_t port = 0)
     s.port = port; s.allowClientSaves = false; s.players = home / "players";
     return s;
 }
+struct Picky final : Events { bool Saving(uint32_t, const std::string& file, const std::string&) override { return file != "cheat.sav"; } };
 static void Saves(const std::filesystem::path& home) {
     std::string big(1027248, 0);
     for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<char>(i * 7 + i / 251);
@@ -492,6 +518,62 @@ static void Saves(const std::filesystem::path& home) {
         Check(Until([&] { return store.Look(&Store::kept) == 1; }) && store.Look(&Store::clears) == 1 && store.Is("option.sav", "music"), "saved while the server was away: sent when it is back, not overwritten");
     }
     {
+        Picky picky;
+        Running s(Keeping(home, port), {}, &picky);
+        Store store;
+        Playing a(port, "Zelda", "Triforce 1", &store);
+        Until([&] { return store.Look(&Store::ready); });
+        std::filesystem::rename(home / "players", home / "away");
+        std::ofstream(home / "players") << "in the way";
+        store.Write("option.sav", "silence");
+        Check(Until([&] { return a.Shown("couldn't keep your save"); }) && !store.Look(&Store::kept), "a player hears of it when the server can't write");
+        std::filesystem::remove(home / "players");
+        std::filesystem::rename(home / "away", home / "players");
+        Check(Until([&] { return store.Look(&Store::kept) == 1; }), "and it is sent again until the server can");
+        store.Write("cheat.sav", "x");
+        Check(Until([&] { return a.Shown("doesn't want this save"); }), "a save that a plugin turns down isn't called kept");
+        store.Write("option.sav", "drums");
+        Check(Until([&] { return store.Look(&Store::kept) == 3; }), "the next one is");
+        const Accounts all(home / "players");
+        const auto at = home / "players" / "zelda+";
+        const SaveFiles before = all.Load("Zelda");
+        Check(before.size() == 3 && before.at("option.sav") == "drums" && before.at("0/game_data.sav") == big && !before.contains("cheat.sav"), "what hasn't changed is still there");
+        std::filesystem::rename(at / "save", at / "save.old");
+        std::filesystem::create_directories(at / "save.new");
+        std::ofstream(at / "save.new" / "option.sav") << "half";
+        Check(all.Load("Zelda") == before, "stopped in the middle of a change, the server goes back to the old save as a whole");
+        Check(all.Keep("Zelda", {{"option.sav", "end"}}) && all.Load("Zelda").size() == 3 && !std::filesystem::exists(at / "save.old") && !std::filesystem::exists(at / "save.new"), "and leaves nothing lying about");
+    }
+    {
+        Running s(Keeping(home, port));
+        const auto open = [&](const char* name) { const int c = net::Open("127.0.0.1", port); const std::string h = Hello(kProtocol, name); net::Send(c, h.data(), h.size()); return c; };
+        const auto answer = [](int c) {
+            std::string back; char b[512];
+            for (int i = 0; i < 40; ++i) { const int n = net::Receive(c, b, sizeof(b), 50); if (n < 0) break; back.append(b, static_cast<size_t>(n)); }
+            net::Close(c);
+            return back;
+        };
+        std::vector<int> many;
+        for (int i = 0; i < 12; ++i) many.push_back(open("Zelda"));
+        net::Sleep(200);
+        Writer guess(Kind::Login);
+        guess.Bytes(std::string(kNonce + 32, 'x').data(), kNonce + 32);
+        for (int c : many) net::Send(c, guess.Frame(), guess.Size());
+        int wrong = 0, wait = 0;
+        for (int c : many) { const std::string back = answer(c); wrong += back.find("Wrong password") != std::string::npos; wait += back.find("Too many wrong") != std::string::npos; }
+        Check(wrong == 5 && wait == 3, "five guesses, however many connections; and no more than eight of those at once");
+    }
+    {
+        Running s(Keeping(home, port));
+        int in = 0;
+        for (int i = 0; i < 14; ++i) {
+            Writer w(Kind::Register);
+            w.Bytes(std::string(32, 'x').data(), 32);
+            in += Raw(port, Hello(kProtocol, ("New" + std::to_string(i)).c_str()) + std::string(reinterpret_cast<const char*>(w.Frame()), w.Size()), false, 100).find("Joined") != std::string::npos;
+        }
+        Check(in == 10 && s.Said("Too many new players"), "one address can't make names without end");
+    }
+    {
         Running s(Keeping(home, port));
         for (int i = 0; i < 5; ++i) { Store t; Playing a(port, "Zelda", "guess", &t); Until([&] { return a.client.Now() == State::NeedsPassword; }); }
         Store t;
@@ -511,7 +593,7 @@ struct Strict final : Events {
     Server* server = nullptr;
     bool Joining(const std::string& player, const std::string&, std::string& why) override { why = "Not you"; return player != "Ganon"; }
     bool Moved(uint32_t, const Place& p) override { return p.x < 100; }
-    bool Opened(uint32_t, const char* chest, const char*) override { return !strstr(chest, "_13"); }
+    bool Opened(uint32_t, const char* chest, const char*) override { return !strstr(chest, "_249226348"); }
     void Message(uint32_t n, const char* channel, const uint8_t* d, size_t size) override { server->Send(n, channel, (std::string(reinterpret_cast<const char*>(d), size) + "!").c_str(), size + 1); }
 };
 static void Addons(const std::filesystem::path& home, const char* plugins) {
@@ -520,6 +602,8 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Config c(home / "a.cfg");
         Check(c.Number("Port", 7, 1, 10) == 5 && c.Text("Name", "x") == "A = b", "settings are read, whatever their spaces and capitals");
         Check(c.Yes("AllowClientSaves", true) && c.Complaints().size() == 1, "a value that makes no sense is reported");
+        std::ofstream(home / "wide.cfg") << "Name = \xEF\xBC\xA1\xEF\xBC\xA2\n\xEF\xBB\xBFOdd = 1\n";
+        Check(Config(home / "wide.cfg").Text("Name", "x") == "\xEF\xBC\xA1\xEF\xBC\xA2", "letters from other scripts stay whole");
         c.Text("New", "1", "What it is\nfor");
         Config d(home / "a.cfg");
         std::ifstream in(home / "a.cfg");
@@ -531,8 +615,8 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         std::filesystem::copy_file(std::filesystem::path(plugins) / kWelcome, home / "plugins" / kWelcome);
         std::ofstream(home / "plugins" / kBroken) << "no program";
         std::ofstream(home / "plugins" / "Welcome" / "config.cfg") << "Greeting = Hey {player}, listen!\n";
-        const std::string folder = (home / "plugins").string();
-        Running s(ServerSetup{.port = 0}, folder.c_str());
+        
+        Running s(ServerSetup{.port = 0}, home / "plugins");
         Check(s.Said("plugin Welcome 1.0") && s.Said(kCantLoad), "a plugin is loaded, a broken one is reported");
         Playing a(s.server->Port(), "Navi");
         Check(Until([&] { return a.Shown("Hey Navi, listen!"); }), "it uses its own settings");
@@ -544,7 +628,7 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
     {
         Strict strict;
         ServerSetup setup; setup.port = 0;
-        Running s(setup, nullptr, &strict);
+        Running s(setup, {}, &strict);
         strict.server = s.server.get();
         const uint16_t p = s.server->Port();
         Playing bad(p, "Ganon"), a(p, "Navi"), b(p, "Tatl");
@@ -556,8 +640,8 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
         Check(Until([&] { return See(b.client, "Navi").place.x == 50; }), "while others pass");
         a.client.SendAddon("rando", "hi", 2);
         Check(Until([&] { std::lock_guard g(a.lock); return a.addon == "rando:hi!"; }), "messages of addons go both ways");
-        a.client.Opened("MainField_TBox_Field_Stone_13", "Item_Ore_E"); a.client.Opened("MainField_TBox_Field_Stone_14", "Item_Ore_E");
-        Check(Until([&] { return b.Got("Stone_14="); }) && !b.Got("Stone_13="), "a plugin can keep a chest from being shared");
+        a.client.Opened("MainField_TBox_Field_Stone_249226348", "Item_Ore_E"); a.client.Opened("MainField_TBox_Field_Stone_257076453", "Item_Ore_E");
+        Check(Until([&] { return b.Got("Stone_257076453="); }) && !b.Got("Stone_249226348="), "a plugin can keep a chest from being shared");
     }
 }
 
@@ -620,7 +704,7 @@ int main(int argc, char** argv) {                          // net_test <part> <f
     if (argc < 3) return 2;
     net::Start();
     const std::string part = argv[1];
-    const std::filesystem::path home = std::filesystem::temp_directory_path() / ("mp_test_" + std::to_string(GetCurrentProcessId()));
+    const std::filesystem::path home = std::filesystem::temp_directory_path() / (std::u8string(u8"mp_test_ゼルダ_") + std::filesystem::path(std::to_string(GetCurrentProcessId())).u8string());
     std::filesystem::create_directories(home);
     if (part == "messages") { Messages(); Hashes(); }
     else if (part == "joining") Joining();

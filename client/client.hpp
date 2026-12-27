@@ -81,6 +81,7 @@ public:
         WorldEvents* world = nullptr;
         unsigned pingMs = 5000, silenceMs = 15000;         // no word from the server for that long: gone
         unsigned firstRetryMs = 1000, lastRetryMs = 15000;
+        unsigned saveAgainMs = 30000;                      // after the server couldn't keep a save
         unsigned placeMs = 66;                             // how often the others are told where we are
     };
     Setup setup;
@@ -116,7 +117,6 @@ public:
 
 private:
     enum : uint32_t { kUnknown, kOwn, kTheirs };
-    enum class End { Gone, Over };                         // of a connection: try again, or that's it
     void Say(const char* line) { if (setup.say) setup.say(line); }
     void Show(const char* text) { Say(text); if (setup.show) setup.show(text); }
     void SetWhy(const char* text);
@@ -140,7 +140,7 @@ private:
     std::atomic<State> m_State{State::Offline};
     std::atomic<uint32_t> m_Number{0}, m_RoundTrip{0}, m_Pongs{0}, m_Mode{kUnknown};
     uint32_t m_PingNumber = 0;
-    uint64_t m_PingAt = 0, m_PlaceAt = 0, m_ReceivedAt = 0;
+    uint64_t m_PingAt = 0, m_PlaceAt = 0, m_SaveAt = 0;     // m_SaveAt: not before
     bool m_LoggedIn = false;                               // a password was sent on this connection
     bool m_HaveSaves = false, m_Taking = false, m_Uploading = false;
     char m_File[64] = {};                                  // of the save that is coming

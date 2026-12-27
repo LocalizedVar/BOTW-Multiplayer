@@ -156,6 +156,7 @@ void Client::Talk(int connection) {
     m_File[0] = 0;
     m_FileSize = m_FileAt = 0;
     m_Files = 0;
+    m_SaveAt = 0;
     Writer hello(Kind::Hello);
     hello.U32(kMagic).U16(kProtocol).Text(setup.project).Text(setup.player);
     if (!Send(hello)) return;
@@ -208,7 +209,7 @@ bool Client::Work(uint64_t now) {
         for (size_t i = addons; i < m_AddonSize; ++i) m_AddonData[i - addons] = m_AddonData[i];
         m_AddonSize -= addons;
     }
-    return m_Mode != kTheirs || !m_HaveSaves || m_Uploading || !setup.saves->Changed() || SendSaves();
+    return m_Mode != kTheirs || !m_HaveSaves || m_Uploading || now < m_SaveAt || !setup.saves->Changed() || SendSaves();
 }
 
 bool Client::SendChests() {
@@ -383,6 +384,16 @@ bool Client::Take(Kind kind, Reader fields) {
         case Kind::SaveKept:
             if (m_Uploading) { m_Uploading = false; setup.saves->Done(true); Say("the server has kept the save"); }
             return true;
+        case Kind::SaveNotKept: {
+            const bool again = fields.U8() != 0;
+            fields.Text(text);
+            if (!m_Uploading || !fields.Ok()) return true;
+            m_Uploading = false;
+            m_SaveAt = network::Milliseconds() + setup.saveAgainMs;
+            setup.saves->Done(!again);
+            Show(text);
+            return true;
+        }
         case Kind::Say:
             fields.Text(text);
             Show(text);

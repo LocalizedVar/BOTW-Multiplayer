@@ -2,7 +2,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
-#include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
@@ -65,11 +64,12 @@ bool Accounts::Add(const std::string& player, const Account& a) const {
 
 SaveFiles Accounts::Load(const std::string& player) const {
     SaveFiles all;
+    Repair(Of(player));
     const fs::path at = Of(player) / "save";
     std::error_code e;
     for (fs::recursive_directory_iterator i(at, e), end; !e && i != end; i.increment(e)) {
         const std::string name = i->path().lexically_relative(at).generic_string();
-        if (!i->is_regular_file(e) || !GoodSaveName(name.c_str()) || name.ends_with(".new") || i->file_size(e) > kMaxSaveFile || all.size() >= kMaxSaveFiles) continue;
+        if (!i->is_regular_file(e) || !GoodSaveName(name.c_str()) || i->file_size(e) > kMaxSaveFile || all.size() >= kMaxSaveFiles) continue;
         std::ifstream in(i->path(), std::ios::binary);
         std::ostringstream s;
         s << in.rdbuf();
@@ -78,21 +78,38 @@ SaveFiles Accounts::Load(const std::string& player) const {
     return all;
 }
 
-bool Accounts::Keep(const std::string& player, const SaveFiles& changed) const {
-    const fs::path at = Of(player) / "save";
+void Accounts::Repair(const fs::path& at) {
     std::error_code e;
-    std::vector<std::pair<fs::path, fs::path>> made;       // first all of them beside the old ones, then the quick part
-    bool ok = true;
+    if (!fs::exists(at / "save", e)) fs::rename(at / "save.old", at / "save", e);          // there may be none: a new player
+    fs::remove_all(at / "save.old", e);
+    fs::remove_all(at / "save.new", e);
+}
+
+bool Accounts::Keep(const std::string& player, const SaveFiles& changed) const {
+    const fs::path at = Of(player), now = at / "save", fresh = at / "save.new", old = at / "save.old";
+    Repair(at);
+    std::error_code e;
+    fs::create_directories(fresh, e);
+    size_t files = changed.size();
+    for (fs::recursive_directory_iterator i(now, e), end; !e && i != end; i.increment(e)) {
+        std::error_code f;
+        const std::string name = i->path().lexically_relative(now).generic_string();
+        if (!i->is_regular_file(f) || !GoodSaveName(name.c_str()) || changed.contains(name)) continue;
+        fs::create_directories((fresh / name).parent_path(), f);
+        fs::create_hard_link(i->path(), fresh / name, f);  // no copy: a file is never written to again
+        if (f) { f.clear(); fs::copy_file(i->path(), fresh / name, f); }
+        if (f) return false;
+        ++files;
+    }
+    if (files > kMaxSaveFiles) return false;
     for (const auto& [name, content] : changed) {
-        const fs::path to = at / name, beside = to.string() + ".new";
-        fs::create_directories(to.parent_path(), e);
-        ok = ok && Write(beside, content);
-        made.emplace_back(beside, to);
+        fs::create_directories((fresh / name).parent_path(), e);
+        if (!Write(fresh / name, content)) return false;
     }
-    for (const auto& [beside, to] : made) {
-        if (ok) { fs::rename(beside, to, e); ok = !e; }
-        else fs::remove(beside, e);
-    }
+    if (fs::exists(now, e)) { fs::rename(now, old, e); if (e) return false; }
+    fs::rename(fresh, now, e);
+    const bool ok = !e;
+    Repair(at);
     return ok;
 }
 
