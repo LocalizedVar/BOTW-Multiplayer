@@ -6,6 +6,7 @@
 //   shared_world    what is taken, broken or killed is gone for all; with enemies, loose (things that lie around) and news (what waits for the game)
 //   shared_chests   chests others have opened
 //   fights          players against each other
+//   together        the same time and weather for all, and going to another player
 //   console         D-Pad down and A: settings, and who is here
 //   comfort         what those settings do: skipping cutscenes, faster text
 #include "base/files.hpp"
@@ -26,6 +27,7 @@
 #include "session_saves.hpp"
 #include "shared_chests.hpp"
 #include "shared_world.hpp"
+#include "together.hpp"
 #include "ui/game_font.hpp"
 #include "version.hpp"
 
@@ -199,6 +201,7 @@ void ModMain() {
     shared_chests::Start(g_Client, Show);
     shared_world::Start(g_Client);
     fights::Start(g_Client, Show);
+    together::Start(g_Client, Show);
     comfort::Start();
     dev::StartRemote();
     base::Log("%s started, %u hooks set, %u failed", MOD_VERSION, base::HookCount(), base::HooksFailed());

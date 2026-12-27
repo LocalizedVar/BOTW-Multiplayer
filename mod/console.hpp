@@ -1,5 +1,5 @@
 #pragma once
-// The console: D-Pad Down and A while playing. What the player can set, what the server has set, and who is here.
+// The console: D-Pad Down and A while playing. What the player can set, what the server has set, and who is here, where, and going to them.
 // The game goes on behind it: with others around it can't be paused.
 #include "client/client.hpp"
 #include "ui/widgets.hpp"
@@ -13,7 +13,12 @@ public:
 private:
     void Save();
     void Change(int by);
+    void Players(const ui::Pad& p, mp::Client& client);
     void Draw(ui::Canvas& c, mp::Client& client, uint8_t rules);
-    bool m_Open = false, m_Held = false;
+    void DrawPlayers(ui::Canvas& c, mp::Client& client);
+    bool m_Open = false, m_Held = false, m_OnPlayers = false;              // which half the cursor is in
     int m_Row = 0, m_Top = 0;
+    int m_Player = 0, m_PlayerTop = 0;
+    mp::Other m_Others[mp::kMostOthers];
+    unsigned m_Count = 0;
 };

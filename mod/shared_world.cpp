@@ -7,6 +7,7 @@
 #include "enemies.hpp"
 #include "fights.hpp"
 #include "loose.hpp"
+#include "together.hpp"
 
 namespace shared_world {
 namespace {
@@ -30,7 +31,12 @@ struct Events final : mp::WorldEvents {
         g_Rules = rules;
         mp::Lock l(g_Busy);
         g_News.Anew(sameWorld);
+        together::Joined();
     }
+    void RulesNow(uint8_t rules) override { g_Rules = rules; }
+    void Time(float hour, bool passed) override { together::Time(hour, passed); }
+    void Weather(uint8_t climate, uint8_t weather) override { together::Weather(climate, weather); }
+    void Warp(const mp::Place& to) override { together::Warp(to); }
     void Gone(const char* thing, uint32_t) override {
         mp::Lock l(g_Busy);
         if (g_GoneIn - g_GoneOut < kMostGone) mp::Copy(g_Gone[g_GoneIn++ % kMostGone], thing);

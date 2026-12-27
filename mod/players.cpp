@@ -2,10 +2,12 @@
 #include "actors.hpp"
 #include "base/log.hpp"
 #include "base/system.hpp"
+#include "botw/link.hpp"
 #include "botw/link_twin.hpp"
 #include "botw/world.hpp"
 #include "ui/text_util.hpp"
 #include "ui/widgets.hpp"
+#include "way.hpp"
 
 namespace players {
 namespace {
@@ -29,11 +31,15 @@ struct Shown {
 };
 Shown g_Shown[kMostSeen];
 
-struct Tag { float x, y, z; char name[mp::kMaxName + 1]; };
-std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for the tags
+struct Tag { float x, y, z; char name[mp::kMaxName + 1]; uint8_t team; };
+std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for the tags and g_Me
 Tag g_Tags[kMostSeen];
 unsigned g_TagCount = 0;
+Tag g_Far{};                                               // the one who is followed
+mp::Place g_FarAt{};                                       // map "": nobody
 uint64_t g_TagsAt = 0;
+mp::Place g_Me{};                                          // map "": not in the world
+std::atomic<uint32_t> g_Followed{0};
 
 static_assert(botw::kPoseBytes <= mp::kMaxPose && sizeof(mp::Look) == sizeof(botw::Look));
 template <class A, class B> void CopyLook(const A& from, B& to) {
@@ -74,7 +80,7 @@ void TellWhereLinkIs(const botw::Matrix& link) {
     MapHere(p.map);
     p.x = link.X(); p.y = link.Y(); p.z = link.Z();
     p.turn = botw::TurnOf(link);
-    const bool up = s_Rise > 5 || s_Rise < -5;             // steeper than one can run
+    const bool up = s_Rise > 5 || s_Rise < -5 || botw::Gliding();          // steeper than one can run, or under the paraglider
     p.motion = up ? mp::kInTheAir : s_Speed < 0.25f ? mp::kStand : s_Speed < 9 ? mp::kWalk : mp::kRun;     // m/s, squared
     static botw::Pose s_Pose;
     uint8_t bytes[botw::kPoseBytes];
@@ -134,13 +140,19 @@ unsigned Nearest(const mp::Other* others, unsigned count, const botw::Matrix& li
     return n;
 }
 
+Tag TagOf(const mp::Other& o, float x, float y, float z) {
+    Tag t{x, y, z, {}, o.team};
+    mp::Copy(t.name, o.player);
+    return t;
+}
+
 void OnFrame() {
     static mp::Other s_Others[mp::kMostOthers];
     botw::Matrix link;
     const bool there = botw::Link(link);
     if (there) { TellWhereLinkIs(link); TellWhatLinkWears(); }
     unsigned nearest[kMostSeen];
-    const unsigned n = there ? Nearest(s_Others, g_Client->Others(s_Others, mp::kMostOthers), link, nearest) : 0;
+    const unsigned here = there ? g_Client->Others(s_Others, mp::kMostOthers) : 0, n = there ? Nearest(s_Others, here, link, nearest) : 0;
     for (Shown& s : g_Shown) s.wanted = false;
     unsigned tags = 0;
     static Tag s_Tags[kMostSeen];
@@ -158,9 +170,7 @@ void OnFrame() {
         if (o.dressed) { botw::Look look; CopyLook(o.look, look); s->twin.Wear(look); }
         if (s->twin.Here()) s->twin.Stand(at, s->posed ? &s->pose : nullptr);
         else if (o.dressed && !s->twin.OnItsWay()) s->twin.Make(at);
-        Tag& t = s_Tags[tags++];
-        t.x = s->x; t.y = s->y; t.z = s->z;
-        for (unsigned k = 0; k < sizeof(t.name); ++k) t.name[k] = o.player[k];
+        if (o.tag & mp::kTagName) s_Tags[tags++] = TagOf(o, s->x, s->y, s->z);
     }
     for (Shown& s : g_Shown) {
         if (s.wanted) continue;
@@ -168,7 +178,17 @@ void OnFrame() {
         if (s.number && there) { s.twin.Remove(); s.number = 0; }        // not while the game is paused or loading
     }
     if (!there) return;
+    Tag far{};
+    mp::Place farAt{};
+    for (unsigned i = 0; i < here; ++i) {
+        const mp::Other& o = s_Others[i];
+        if (o.number == g_Followed && o.placed && (o.tag & mp::kTagFind)) { farAt = o.place; far = TagOf(o, farAt.x, farAt.y, farAt.z); }
+    }
     mp::Lock l(g_Busy);
+    MapHere(g_Me.map);
+    g_Me.x = link.X(); g_Me.y = link.Y(); g_Me.z = link.Z();
+    g_Far = far;
+    g_FarAt = farAt;
     for (unsigned i = 0; i < tags; ++i) g_Tags[i] = s_Tags[i];
     g_TagCount = tags;
     g_TagsAt = base::Ticks();
@@ -193,6 +213,27 @@ bool SameMap(const mp::Place& place) { char here[32]; MapHere(here); return ui::
 
 void Start(mp::Client& client) { g_Client = &client; botw::StartTwins(); botw::OnFrame(OnFrame); }
 
+// Of the one who is followed: a line at the top, and where they are in the picture, however far away.
+static void DrawWay(ui::Canvas& c) {
+    Tag t;
+    mp::Place at;
+    { mp::Lock l(g_Busy); t = g_Far; at = g_FarAt; }
+    if (!g_Followed || !at.map[0]) return;
+    Way way;
+    ui::Str<96> line;
+    const bool here = WayTo(at, way);
+    line.Add(t.name).Add("   ");
+    if (!here) line.Add(way::Place(at.map));
+    else if (way.metres < 5) line.Add("right here");
+    else { way::Far(line, way.metres); line.Ch(' ').Add(way.where); }
+    const float w = c.Width(c.fonts->body, line.s, 24);
+    c.Rect(640 - w * 0.5f - 14, 24, w + 28, 34, {0, 0, 0, 0.5f});
+    c.Text(c.fonts->body, 640, 27, 24, line.s, TeamColor(t.team), ui::Align::Center);
+    float x, y, far;
+    if (!here || way.metres < 20 || !botw::InPicture(t.x, t.y + 1, t.z, x, y, far) || x < -1 || x > 1 || y < -1 || y > 1) return;
+    c.Diamond(640 + 640 * x, 360 - 360 * y, 9, TeamColor(t.team));
+}
+
 void DrawNames(ui::Canvas& c) {
     static Tag s_Tags[kMostSeen];
     unsigned n;
@@ -209,8 +250,27 @@ void DrawNames(ui::Canvas& c) {
         const float size = far < 10 ? 26 : far > 60 ? 16 : 26 - (far - 10) * 0.2f, w = c.Width(c.fonts->body, t.name, size);
         const float px = 640 + 640 * x, py = 360 - 360 * y - size;
         c.Rect(px - w * 0.5f - 8, py - 2, w + 16, size + 6, {0, 0, 0, 0.45f});
-        c.Text(c.fonts->body, px, py, size, t.name, ui::Pal::kText, ui::Align::Center);
+        c.Text(c.fonts->body, px, py, size, t.name, TeamColor(t.team), ui::Align::Center);
     }
+    DrawWay(c);
+}
+
+ui::Color TeamColor(uint8_t team) {
+    static constexpr ui::Color kTeams[] = {ui::Pal::kText,
+                                          {1.00f, 0.45f, 0.40f, 1}, {0.45f, 0.72f, 1.00f, 1}, {0.50f, 0.90f, 0.50f, 1}, {1.00f, 0.85f, 0.35f, 1},
+                                           {0.80f, 0.55f, 1.00f, 1}, {1.00f, 0.62f, 0.25f, 1}, {0.40f, 0.92f, 0.88f, 1}, {1.00f, 0.60f, 0.85f, 1}};
+    return kTeams[team < sizeof(kTeams) / sizeof(kTeams[0]) ? team : 0];
+}
+
+void Follow(uint32_t number) { g_Followed = number; }
+uint32_t Followed() { return g_Followed; }
+
+bool WayTo(const mp::Place& to, Way& out) {
+    mp::Place me;
+    { mp::Lock l(g_Busy); me = g_Me; }
+    if (!me.map[0] || !ui::Eq(me.map, to.map)) return false;
+    out = {way::Metres(me, to), way::Where(to.x - me.x, to.z - me.z)};
+    return true;
 }
 
 }  // namespace players

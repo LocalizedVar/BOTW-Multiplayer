@@ -1,18 +1,20 @@
 # BOTW-Multiplayer
 
-Breath of the Wild with other people, in an emulator: a server, and a mod that joins it. Version 0.3.0.
+Breath of the Wild with other people, in an emulator: a server, and a mod that joins it. Version 0.4.0.
 Made for versions 1.0.0, 1.6.0, 1.8.1, 1.8.2 and 1.9.0 of the game.
 
 -   The other players are in your world as Link, in the clothes and with the weapons they have, moving as they do, with their name above.
 -   **One world**: what someone takes, breaks or kills is gone for all, enemies nearby move for all as in the game of one of them, and what is dropped can be taken by anyone.
     Treasure chests are opened for all; whether all get what is in them is a setting.
 -   **Everyone has their own progress** otherwise: quests, shrines, hearts.
--   Players can hurt each other, if the server allows it.
+-   **The same time of day and the same weather** for all.
+-   Players can see where the others are, be shown the way to one, and go there at once.
+-   Players can hurt each other, if the server allows it. Teams are possible.
 -   A console in the game (D-Pad down and A) that skips cutscenes and shows text at once.
 -   Everyone plays with their own save, or the server keeps the saves, with a password for each player.
--   The server can be extended with addons.
+-   The server can be extended with plugins: hide and seek, teams, your own rules. The [ServerSDK](ServerSDK/README.md) is in this repository.
 
-It is the plain game. The randomizer is to become an addon of the server later.
+It is the plain game. The randomizer is to become a plugin of the server later.
 
 **Closed source.** Nothing in here is to be passed on.
 
@@ -20,8 +22,9 @@ It is the plain game. The randomizer is to become an addon of the server later.
 |---|---|
 | `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `text.hpp`: small helpers for texts. `sha256.hpp`: the login. `sockets.hpp`: the network of Windows and Linux |
 | `client/` | The client for any mod. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
-| `mod/` | The mod: join screen, console, other players, shared chests and world (`shared_world`, with `enemies`, `loose` for things that lie around, and `news` for what waits for the game), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
-| `server/` | The server, in C++, for Windows and Linux. `linux/SETUP.md`: how to run it on a Linux machine. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
+| `mod/` | The mod: join screen, console, other players, time, weather and going to each other (`together`), shared chests and world (`shared_world`, with `enemies`, `loose` for things that lie around, and `news` for what waits for the game), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
+| `server/` | The server, in C++, for Windows and Linux. `linux/SETUP.md`: how to run it on a Linux machine |
+| `ServerSDK/` | What a plugin for the server needs: `plugin.h`, two examples, a script that builds one, and how it is done |
 | `tests/` | `net_test`: the real client against the real server. `mod_test`: parts of the mod that need no game. All at once, on GitHub too (without the mod) |
 | `tools/` | What makes files of the mod from the game's own. The game's files themselves are not in here |
 
@@ -30,6 +33,7 @@ It is the plain game. The randomizer is to become an addon of the server later.
 ```powershell
 py -3.12 -I build.py           # build\server (program and plugins) and build\mod\exefs
 py -3.12 -I build.py linux     # build\BOTW-Multiplayer-Server-linux-x86_64.tar.gz and -arm64.tar.gz
+py -3.12 -I build.py sdk       # build\BOTW-Multiplayer-ServerSDK.zip, for those who write plugins
 py -3.12 -I build.py dev       # build\dev\exefs, steered by a file, for tests. Never give it to anyone
 py -3.12 -I tests\run.py       # must end with ALL OK
 ```
@@ -40,13 +44,16 @@ Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by
 
 1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, and `chests.txt` once a chest is opened.
 2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
-    A mod and a server of different versions may not fit together; the join screen says so then. 0.3.0 can't join 0.2.0, or the other way round.
+    A mod and a server of different versions may not fit together; the join screen says so then. 0.4.0 can't join 0.3.0, or the other way round.
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
 `sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
 
 **The console**: hold D-Pad down and press A. It has *Skip cutscenes* (Off, On, All: also the three the game never lets one skip), *Instant text* and *Text goes on by itself*, which stops
-where there is something to choose. All are off at first, are only for this player, and are kept in `settings.txt` next to `connect.txt`. It also shows what the server allows, and who is here.
+where there is something to choose. All are off at first, are only for this player, and are kept in `settings.txt` next to `connect.txt`. It also shows what the server allows, and who is here, how far away and in which direction.
+
+R goes to the list of players: X shows the way to one, with a mark in the picture and the distance above, until it is pressed again; A takes Link there. That works within the same place:
+from outside to a shrine, or the other way round, one has to walk in or out. Not to somebody who is in the air. **Somebody who climbs is taken for standing**: whoever goes there falls.
 
 ## server.cfg
 
@@ -60,7 +67,13 @@ where there is something to choose. All are off at first, are only for this play
 | `SharedProgression` | false | What the others get from a chest someone opens. See below |
 | `SharedWorld` | true | Items, enemies and things that break are the same for all. See below |
 | `PvP` | true | Players can hurt each other |
+| `FriendlyFire` | false | With `PvP`: players of the same team can hurt each other, too. Teams are made by plugins |
 | `PvPSlowTime` | false | With `PvP`: whether there is flurry rush, and slow time for the bow in the air, while another player is within 60 m |
+| `NameTags` | true | The names above the players' heads |
+| `FindPlayers` | true | The console shows where the others are, however far away |
+| `WarpToPlayers` | true | With `FindPlayers`: players can go to each other at once |
+| `SharedTime` | true | The same time of day for all. See below |
+| `SharedWeather` | true | The same weather for all who are in one part of the world. See below |
 
 A server that was there before gets the new settings added to its file with these values.
 
@@ -86,6 +99,12 @@ A server that was there before gets the new settings added to its file with thes
 
 **`PvP`**: a third of the weapon's power, less a third of the armour's, a quarter heart at least; a shield held towards the attacker stops it. Swords, spears and arrows count, bombs and runes don't.
 
+**`SharedTime`**: the server's clock runs as fast as the game's, and begins at 8:00 when the server starts. Every player's clock follows it. Whoever waits at a fire or sleeps in a bed does it
+for all: the others get a line on the screen, and their night passes as if they had waited, too. During talks and cutscenes a clock stays as the game wants it, and at the
+beginning of a new game, on the Great Plateau, the game itself doesn't let it get later than 11:00. **The time is saved with everyone's own save.** Blood moons aren't shared: each game has its own.
+
+**`SharedWeather`**: the game rolls dice for each of its 20 climates. The player who has been in one for longest decides for all others there. Who is in another climate has other weather.
+
 **`AllowClientSaves = true`**: everyone uses the saves of their own game, whatever is in them. The server keeps nothing, and there are no passwords.
 
 **`AllowClientSaves = false`**: the server keeps the saves. At the first time a player chooses a password; from then on the name is theirs. The game gets all its save files from the
@@ -97,15 +116,16 @@ server and sends back what it writes. The player's own saves are neither read no
 -   The password never crosses the network, and the server only has a salted value that can't be used to log in. All else is sent as it is, without encryption.
 -   Five wrong passwords from one address: it has to wait a minute.
 
-The server doesn't check for cheating. An addon can: see `moved`, `saving` and `kick`.
+The server doesn't check for cheating. A plugin can: see `moved`, `saving` and `kick`.
 
-## Addons of the server
+## Plugins of the server
 
-A DLL (on Linux a `.so`) in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other addons'; missing ones are added there with their usual value.
-`server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, open a chest, and of messages from mods; it can keep someone out, hide a move,
-keep a chest from being shared, turn down a save, write on the screen and send messages to a mod. It runs inside the server: only use ones you trust.
+A DLL (on Linux a `.so`) in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other plugins'; missing ones are added there with their usual
+value. It runs inside the server: only use ones you trust. How to write one, and what it can do, is in [`ServerSDK`](ServerSDK/README.md); `HideAndSeek` there is a whole game.
 
 ## State (27 Dec 2026)
+
+What was looked at with two real games was version 0.3.0 or older; what is new in 0.4.0 was only played by a script.
 
 **Seen in Eden**, two games and the server on one PC:
 
@@ -123,6 +143,8 @@ keep a chest from being shared, turn down a save, write on the screen and send m
 
 -   In 1.0.0, 1.6.0, 1.8.2 and 1.9.0: joining, the other in view, a sword taken from the ground, a blow with it, the sword thrown and shared, the connection cut and back again,
     an enemy hit and led by the other, a barrel and an enemy removed by the other, a blow received. 1.8.1 is built the same as 1.8.2, but wasn't tried.
+-   New in 0.4.0, in the same four versions: names in the colour of a team and hidden ones, rain for all and back to the game's own weather, the server's time, a night that passes because the
+    other waited, the list of players, the way to one 420 m away, and going there.
 -   Only in 1.9.0: an apple taken while the connection was cut, told to the server afterwards; a server that keeps the saves: loading from there, saving, saving while the
     connection was cut, and the player's own save files unchanged.
 -   Version 1.0.0 sometimes stops while starting in Eden, also without a mod. Start it again.
@@ -134,12 +156,12 @@ each other one within 250 m in the same place; the server leaves it out for the 
 
 -   What isn't clothes or one of the three weapons: paraglider, horses, runes, arrows, torches and branches held as weapons, things carried. A gliding player hangs from nothing.
 -   The face doesn't move with the player's. Others can't be touched, and enemies only see the player in whose game they are.
--   Weather, time of day, animals, bosses, and enemies that appear at random: every game has its own.
+-   Animals, bosses, blood moons, and enemies that appear at random: every game has its own.
 -   Bombs and runes don't hurt other players.
 -   Who drops something and then loads an older save has it again, and the others can still take the first.
 -   The opening scene of a new game can't be skipped: the game doesn't treat it as one that can.
 
-**Not tried:** two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a blood moon, other enemies than Bokoblins, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
+**Not tried:** a time of day after 11:00 (the save of the test is at the beginning of the game, which holds it back), Link himself waiting at a fire or sleeping while others are there (only the other way round), going to someone in a shrine or a Divine Beast, `HideAndSeek` with people, two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a blood moon, other enemies than Bokoblins, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
 
 ## Names of releases
 

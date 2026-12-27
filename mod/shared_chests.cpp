@@ -62,9 +62,12 @@ void Open(Theirs& t, uint64_t now) {
         t.given = true;
         g_Show(line.Add(t.who).Add(" opened a chest. You got: ").Add(NameOf(t.item)).s);
     }
-    botw::OpenChest(t.chest);
+    if (!botw::OpenChest(t.chest)) {                       // no such chest, or the save can't be changed just now
+        t.next = now + 10 * base::kTicksPerSecond;
+        return;
+    }
     base::Log("chest %s of %s, with %s", t.chest, t.who, t.item[0] ? t.item : "nothing for us");
-    // It takes the game a few frames to keep that. A name it doesn't know stays closed for ever.
+    // It takes the game a few frames to keep that.
     t.next = ++t.tries < 3 ? now + 3 * base::kTicksPerSecond : ~0ull;
 }
 
