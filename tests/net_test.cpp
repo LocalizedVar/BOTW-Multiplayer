@@ -1293,7 +1293,9 @@ static void Hunt(const std::filesystem::path& home, const char* plugins) {
     std::filesystem::copy_file(std::filesystem::path(plugins) / kHunt, home / "hunt" / kHunt);
     std::ofstream(home / "hunt" / "Hunt" / "config.cfg") << "SecondsBetween = 1\nSeconds = 10\n";
     Running s(ServerSetup{.port = 0}, home / "hunt");
-    Playing a(s.server->Port(), "Zelda"), b(s.server->Port(), "Sidon");
+    Playing a(s.server->Port(), "Zelda");
+    Until([&] { return a.Heard("rules"); });
+    Playing b(s.server->Port(), "Sidon");
     Check(Until([&] { return a.Heard("count Hunt 10;") && b.Heard("|Zelda=0|Sidon=0;"); }, 5000), "a hunt begins with a board and a countdown");
     b.client.Gone("MainField_Enemy_Lynel_Junior_11");
     a.client.Gone("MainField_Enemy_Bokoblin_Middle_12");

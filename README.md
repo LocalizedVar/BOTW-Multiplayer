@@ -1,20 +1,22 @@
 # BOTW-Multiplayer
 
-Breath of the Wild with other people, in an emulator: a server, and a mod that joins it. Version 0.4.0.
+Breath of the Wild with other people, in an emulator: a server, and a mod that joins it. Version 0.5.0.
 Made for versions 1.0.0, 1.6.0, 1.8.1, 1.8.2 and 1.9.0 of the game.
 
--   The other players are in your world as Link, in the clothes and with the weapons they have, moving as they do, with their name above.
+-   The other players are in your world as Link, in the clothes and with the weapons they have, moving as they do, with their name and their hearts above.
 -   **One world**: what someone takes, breaks or kills is gone for all, enemies nearby move for all as in the game of one of them, and what is dropped can be taken by anyone.
     Treasure chests are opened for all; whether all get what is in them is a setting.
--   **Everyone has their own progress** otherwise: quests, shrines, hearts.
--   **The same time of day and the same weather** for all.
+-   **Help each other up**: who loses the last heart near a friend lies there for half a minute, and gets up again if the friend comes.
+-   Enemies have more life when several players are near them.
+-   **Everyone has their own progress** otherwise: quests, shrines, hearts. If the server wants it, shrines and towers found by one are on everyone's map.
+-   **The same time of day, the same weather and the same blood moon** for all.
 -   Players can see where the others are, be shown the way to one, and go there at once.
 -   Players can hurt each other, if the server allows it. Teams are possible.
 -   A console in the game (D-Pad down and A) that skips cutscenes and shows text at once.
 -   Everyone plays with their own save, or the server keeps the saves, with a password for each player.
--   The server can be extended with plugins: hide and seek, teams, your own rules. The [ServerSDK](ServerSDK/README.md) is in this repository.
+-   The server can be extended with plugins: hide and seek, a hunt for points, teams, your own rules. The [ServerSDK](ServerSDK/README.md) is in this repository.
 
-It is the plain game. The randomizer is to become a plugin of the server later.
+It is the plain game: the randomizer and this can't run together.
 
 **Closed source.** Nothing in here is to be passed on.
 
@@ -22,9 +24,9 @@ It is the plain game. The randomizer is to become a plugin of the server later.
 |---|---|
 | `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `text.hpp`: small helpers for texts. `sha256.hpp`: the login. `sockets.hpp`: the network of Windows and Linux |
 | `client/` | The client for any mod. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
-| `mod/` | The mod: join screen, console, other players, time, weather and going to each other (`together`), shared chests and world (`shared_world`, with `enemies`, `loose` for things that lie around, and `news` for what waits for the game), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
-| `server/` | The server, in C++, for Windows and Linux. `linux/SETUP.md`: how to run it on a Linux machine |
-| `ServerSDK/` | What a plugin for the server needs: `plugin.h`, two examples, a script that builds one, and how it is done |
+| `mod/` | The mod: join screen, console, other players, time, weather, blood moons and going to each other (`together`), helping up (`help`), shrines and towers (`discoveries`), what plugins show (`addons`), shared chests and world (`shared_world`, with `enemies`, `loose` for things that lie around, and `news` for what waits for the game), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
+| `server/` | The server, in C++, for Windows and Linux: `together` is time, weather and rules, `party` hearts, helping up, discoveries and what plugins show. `linux/SETUP.md`: how to run it on a Linux machine |
+| `ServerSDK/` | What a plugin for the server needs: `plugin.h`, three examples, a script that builds one, and how it is done |
 | `tests/` | `net_test`: the real client against the real server. `mod_test`: the mod's saves, `shared_world_test`: its shared world, both with an imitated game. All at once, on GitHub too (without the mod) |
 | `tools/` | What makes files of the mod from the game's own. The game's files themselves are not in here |
 
@@ -42,9 +44,9 @@ Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by
 
 ## Playing
 
-1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, and `chests.txt` once a chest is opened.
+1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, `chests.txt` once a chest is opened, and `found.txt` once a shrine or tower is found.
 2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
-    A mod and a server of different versions may not fit together; the join screen says so then. 0.4.0 can't join 0.3.0, or the other way round.
+    A mod and a server of different versions may not fit together; the join screen says so then. 0.5.0 can't join 0.4.0, or the other way round.
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
 `sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
@@ -67,6 +69,7 @@ from outside to a shrine, or the other way round, one has to walk in or out. Not
 | `AllowClientSaves` | true | See below |
 | `SharedProgression` | false | What the others get from a chest someone opens. See below |
 | `SharedWorld` | true | Items, enemies and things that break are the same for all. See below |
+| `TougherEnemies` | 50 | With `SharedWorld`: by how many percent each further player near an enemy adds to its life, up to 200. 0: as in the game |
 | `PvP` | true | Players can hurt each other |
 | `FriendlyFire` | false | With `PvP`: players of the same team can hurt each other, too. Teams are made by plugins |
 | `PvPSlowTime` | false | With `PvP`: whether there is flurry rush, and slow time for the bow in the air, while another player is within 60 m |
@@ -75,6 +78,9 @@ from outside to a shrine, or the other way round, one has to walk in or out. Not
 | `WarpToPlayers` | true | With `FindPlayers`: players can go to each other at once |
 | `SharedTime` | true | The same time of day for all. See below |
 | `SharedWeather` | true | The same weather for all who are in one part of the world. See below |
+| `SharedBloodMoon` | true | With `SharedTime`: a blood moon for one is one for all. See below |
+| `HelpUp` | true | Friends can help each other up. See below |
+| `SharedDiscoveries` | false | Shrines and towers one player finds are there for all. See below |
 
 A server that was there before gets the new settings added to its file with these values.
 
@@ -94,16 +100,30 @@ A server that was there before gets the new settings added to its file with thes
 -   Enemies: one of the players nearby has them in their game, the others see them there: place, animation, hearts. Who hits one has it from then on. A dead one is dead for all, and leaves
     its things once, for all.
 -   What a player drops from the inventory, puts down or throws can be taken by anyone, a weapon with the hits it has left. It lies there for 20 minutes, and at most 300 things lie around on the whole server: whoever drops very much pushes out their own first.
--   The server forgets what is gone after 168 minutes, as a blood moon would, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
--   Not shared: bosses at all, Taluses and Moldugas as they move (their end is), enemies that appear at random at night, animals except insects.
+-   The server forgets what is gone at a blood moon (`SharedBloodMoon`), after 168 minutes, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
+-   Taluses and Moldugas: everyone sees their own move, but their life is the same for all, and so is their end.
+-   With `TougherEnemies` an enemy gets its life when it is still unhurt: half as much again for each further player within 100 m, as it comes from the server. It keeps
+    it when they go. Weapons and armour are as ever.
+-   Not shared: the bosses of the story, enemies that appear at random at night, animals except insects.
 -   Two who take the same thing within the time of their connection may both get it. With chests that is rare: the mod asks the server first, but opens the chest
     all the same if there is no answer within 1.5 seconds, or no connection. Better twice than never.
+
+**`HelpUp`**: who loses the last heart while a friend is within 80 m doesn't die, but crouches there with "You are down", for up to 30 seconds. A friend who stands next to them (2.5 m) for 3 seconds
+helps them up, with three hearts. The others get a line that says where to go, and a red mark. Nothing more can kill who is down, and they can't do anything but give up: hold B.
+If no friend is left near who still stands, it is over after 3 seconds. Friends are all players, or with teams those of one's own. It doesn't work after a blow by another player. A fairy or Mipha's Grace comes first, as ever.
+
+**`SharedDiscoveries`**: a shrine that one player comes to is marked on everyone's map, and a tower that one activates uncovers its region for all, also for who joins later (`found.txt`; delete it, while
+the server is off, to begin anew). It is told once, and **goes into everyone's own save.** The mark of a shrine only shows where it is: to go there at once, one has to have been there. It begins
+with the first tower of the story, which everyone does alone. What a player had found before counts, too.
 
 **`PvP`**: a third of the weapon's power, less a third of the armour's, a quarter heart at least; a shield held towards the attacker stops it. Swords, spears and arrows count, bombs and runes don't.
 
 **`SharedTime`**: the server's clock runs as fast as the game's, and begins at 8:00 when the server starts. Every player's clock follows it. Whoever waits at a fire or sleeps in a bed does it
 for all: the others get a line on the screen, and their night passes as if they had waited, too. During talks and cutscenes a clock stays as the game wants it, and at the
-beginning of a new game, on the Great Plateau, the game itself doesn't let it get later than 11:00. **The time is saved with everyone's own save.** Blood moons aren't shared: each game has its own.
+beginning of a new game, on the Great Plateau, the game itself doesn't let it get later than 11:00. **The time is saved with everyone's own save.**
+
+**`SharedBloodMoon`**: as soon as there will be a blood moon in one player's game, all have one at the next midnight, and what was gone for all is back. Then none for three days of the game. Without it each
+game has its own. Who is still on the Great Plateau at the beginning of the story gets none, as in the game.
 
 **`SharedWeather`**: the game rolls dice for each of its 20 climates. The player who came into one first decides for all others there; when they leave it,
 it is whoever of the others joined the server first. Who is in another climate has other weather.
@@ -129,11 +149,17 @@ The server doesn't check for cheating. A plugin can: see `moved`, `saving` and `
 ## Plugins of the server
 
 A DLL (on Linux a `.so`) in `plugins\`. Its settings are in `plugins\<its name>\config.cfg`, apart from the server's and from other plugins'; missing ones are added there with their usual
-value. It runs inside the server: only use ones you trust. How to write one, and what it can do, is in [`ServerSDK`](ServerSDK/README.md); `HideAndSeek` there is a whole game.
+value. It runs inside the server: only use ones you trust. How to write one, and what it can do, is in [`ServerSDK`](ServerSDK/README.md); `HideAndSeek` and `Hunt` there are whole games.
 
 ## State (27 Dec 2026)
 
-What was looked at with two real games was version 0.3.0 or older; what is new in 0.4.0 was only played by a script.
+**New in 0.5.0, seen in Eden**: two games, 1.9.0 with 1.6.0 and 1.8.2 with 1.0.0, and a third player who is only a program. A script played both. Only 1.9.0 with 1.6.0 where it says so.
+
+-   Hearts next to names. One helped up by the other, in both directions and all four versions; given up with B; the time over; both down at once; a deadly blow by a player (1.9.0 with 1.6.0).
+-   Marks of shrines, regions of towers and their messages; one's own told to the others.
+-   A blood moon that spread to the other game: the red night, the scene at midnight; and a dead enemy that was back in both games and could be killed again (1.9.0 with 1.6.0).
+-   Enemies with more life: a Talus with 600 instead of 300 for three players, the same life in both after a blow (1.9.0 with 1.6.0).
+-   Items from a plugin and a countdown in all four, `Hunt` with its board in 1.9.0 with 1.6.0.
 
 **Seen in Eden**, two games and the server on one PC:
 
@@ -165,12 +191,12 @@ each other one within 250 m in the same place; the server leaves it out for the 
 
 -   What isn't clothes or one of the three weapons: paraglider, horses, runes, arrows, torches and branches held as weapons, things carried. A gliding player hangs from nothing.
 -   The face doesn't move with the player's. Others can't be touched, and enemies only see the player in whose game they are.
--   Animals (but insects), bosses, blood moons, and enemies that appear at random: every game has its own.
+-   Animals (but insects), the bosses of the story, and enemies that appear at random: every game has its own.
 -   Bombs and runes don't hurt other players.
 -   Who drops something and then loads an older save has it again, and the others can still take the first.
 -   The opening scene of a new game can't be skipped: the game doesn't treat it as one that can.
 
-**Not tried:** a time of day after 11:00 (the save of the test is at the beginning of the game, which holds it back), Link himself waiting at a fire or sleeping while others are there (only the other way round), going to someone in a shrine or a Divine Beast, `HideAndSeek` with people, two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a blood moon, other enemies than Bokoblins, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
+**Not tried:** a time of day after 11:00 (the save of the test is at the beginning of the game, which holds it back), Link himself waiting at a fire or sleeping while others are there (only the other way round), going to someone in a shrine or a Divine Beast, `HideAndSeek` and `Hunt` with people, two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a Molduga, the life bar of a Talus with more life than usual, being down while climbing, swimming or on a horse, a fairy while a friend is near, Master Mode, other enemies than Bokoblins and one Talus, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
 
 ## Names of releases
 
