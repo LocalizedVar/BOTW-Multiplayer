@@ -3,6 +3,7 @@
 #include "base/log.hpp"
 #include "base/pad.hpp"
 #include "comfort.hpp"
+#include "enemies.hpp"
 #include "folder.hpp"
 #include "players.hpp"
 #include "ui/game_font.hpp"
@@ -125,6 +126,10 @@ void Console::Draw(Canvas& c, mp::Client& client, uint16_t rules) {
         c.Text(f, 726, y, 19, !in ? "-" : t.on ? "On" : "Off", in && t.on ? Pal::kGold : Pal::kOff, Align::Right);
         y += 21;
     }
+    const unsigned tougher = rules & mp::kSharedWorld ? enemies::g_Tougher.load() : 0;
+    c.TextFit(f, 134, y, 19, 500, "Enemies are tougher for each further player", in ? Pal::kText : Pal::kOff);
+    const auto percent = Str<16>().Ch('+').Num(static_cast<int>(tougher)).Ch('%');
+    c.Text(f, 726, y, 19, !in ? "-" : tougher ? percent.s : "Off", in && tougher ? Pal::kGold : Pal::kOff, Align::Right);
 
     DrawPlayers(c, client);
     if (m_OnPlayers) {

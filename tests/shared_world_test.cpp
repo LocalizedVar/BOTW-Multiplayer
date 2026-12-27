@@ -155,6 +155,32 @@ static void GreatOnes() {
         for (auto& a : botw::g_Actors) if (a.name == n) { a.number = 0; botw::End(botw::Address(a)); break; }
 }
 
+static void ToughOnes() {
+    Check(tough::Life(13, 50, 1) == 19 && tough::Life(4000, 200, 15) == 124000 && tough::Unhurt(19, 13, 50) && tough::Unhurt(13, 13, 50) &&
+              !tough::Unhurt(18, 13, 50) && tough::Unhurt(13, 13, 0) && !tough::Unhurt(12, 13, 0), "how much life for how many");
+    g_Server->Tougher(50);
+    botw::FakeActor& mob = Add("Enemy_Moriblin_Middle", 45, 100, 10);
+    botw::FakeActor& far = Add("Enemy_Moriblin_Middle", 46, 100, -98);
+    botw::FakeActor& hurt = Add("Enemy_Moriblin_Middle", 47, 60, 10);
+    g_Told.clear();
+    Frames(5);
+    Check(mob.life == 150 && Told("mob 45 150;"), "with another player near an enemy has more life");
+    Check(far.life == 100 && hurt.life == 60 && !Told("hit"), "not where only one is, and not one that is hurt already");
+    FramesWithTheirs(30, 45, 200);
+    Check(mob.life == 200, "it has what it has in its owner's game");
+    mob.life -= 30;
+    Frames(1);
+    FramesWithTheirs(90, 45, 170);
+    Check(Told("hit 45 -30;") && mob.life == 170, "blows count as always");
+    Frames(60);
+    Check(mob.life == 170, "and then it stays as it is");
+    g_Server->Hit(7, 46, 20);
+    Frames(30);
+    Check(far.life == 80, "a blow of the other's counts for one that was left alone, too");
+    for (auto* a : {&mob, &far, &hurt}) { a->number = 0; botw::End(botw::Address(*a)); }
+    g_Server->Tougher(0);
+}
+
 static void AfterAMoon() {
     g_Told.clear();
     g_Flags.insert("WM_BloodyDay");
@@ -274,6 +300,7 @@ int main() {
     Frames(40);
     Enemies();
     GreatOnes();
+    ToughOnes();
     Things();
     AfterAMoon();
     Dropped();

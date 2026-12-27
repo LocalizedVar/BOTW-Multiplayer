@@ -7,6 +7,8 @@
 
 namespace enemies {
 
+inline std::atomic<uint16_t> g_Tougher{0};                 // percent, see tough.hpp. The server says so
+
 void Start(mp::Client& client);
 void Heard(uint32_t whose, const mp::Mob* mobs, unsigned count);           // on the client's thread
 void Hit(uint32_t number, uint32_t lost);                  // by another player

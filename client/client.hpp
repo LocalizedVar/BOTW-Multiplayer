@@ -51,6 +51,7 @@ class WorldEvents {
 public:
     // See enum Rule. First of all after each time it has joined: what lies around is told anew, all of it. sameWorld: with the numbers it had before.
     virtual void Rules(uint16_t rules, bool sameWorld) = 0;
+    virtual void Tougher(uint16_t percent) = 0;            // right after that: see Kind::Rules
     virtual void Claimed(const char* chest, bool ours) = 0;
     virtual void Gone(const char* thing, uint32_t who) = 0;
     virtual void Mobs(uint32_t whose, const Mob* mobs, unsigned count) = 0;

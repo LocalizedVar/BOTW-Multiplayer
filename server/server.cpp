@@ -340,7 +340,7 @@ bool Server::LetIn(Peer& p) {
     welcome.U32(p.number).U8(m_Setup.allowClientSaves).Text(m_Setup.name.c_str()).Text(("Joined " + m_Setup.name + " as " + p.player).c_str());
     Send(p, welcome);
     Writer rules(Kind::Rules);
-    rules.U16(RuleBits()).U32(m_World);
+    rules.U16(RuleBits()).U32(m_World).U16(static_cast<uint16_t>(m_Setup.tougherEnemies));
     Send(p, rules);
     p.sending = !m_Setup.allowClientSaves;
     Writer joined(Kind::Joined);

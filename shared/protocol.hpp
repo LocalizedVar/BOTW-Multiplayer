@@ -48,7 +48,8 @@ enum class Kind : uint8_t {
     Opened = 16,     // c: text chest, text item: the player has opened it, and this was in it
                      // s: text chest, text item, text who: open it here, too. The item is for this player; "" is none
 
-    Rules = 17,      // s: u16, see enum Rule (they may change: RulesNow); u32 which world. After Welcome
+    Rules = 17,      // s: u16, see enum Rule (they may change: RulesNow); u32 which world; u16 by how many percent each
+                     // further player near an enemy makes it tougher. After Welcome
                      // Another world means that the numbers of Drop begin anew
     Claim = 18,      // c: text chest: the player is about to open it
                      // s: text chest, u8 1 = go on, 0 = someone else was first, what is in it is theirs

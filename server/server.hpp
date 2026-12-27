@@ -25,6 +25,7 @@ struct ServerSetup {
     bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false, friendlyFire = false;
     bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true;
     bool helpUp = true, sharedMoon = true, sharedDiscoveries = false;
+    int tougherEnemies = 50;                               // percent
     double hour = 8;                                       // when the server starts
     std::filesystem::path players = "players";             // the saves; only used without allowClientSaves
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends

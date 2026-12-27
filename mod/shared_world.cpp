@@ -38,6 +38,7 @@ struct Events final : mp::WorldEvents {
         together::Joined();
         if (!sameWorld) players::Follow(0);                // the numbers of the players begin anew, too
     }
+    void Tougher(uint16_t percent) override { enemies::g_Tougher = percent; }
     void RulesNow(uint16_t rules) override { g_Rules = rules; }
     void Time(float hour, bool passed) override { together::Time(hour, passed); }
     void Weather(uint8_t climate, uint8_t weather) override { together::Weather(climate, weather); }

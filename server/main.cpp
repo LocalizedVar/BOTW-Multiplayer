@@ -73,6 +73,9 @@ int main(int argc, char** argv) {
         "true:  what one player picks up, breaks or kills is gone for everyone, enemies move and are hurt the same for all,\n"
         "       and what is dropped can be picked up by others.\n"
         "false: everyone has their own. Chests are shared either way.");
+    setup.tougherEnemies = config.Number("TougherEnemies", setup.tougherEnemies, 0, 200,
+        "With SharedWorld: by how many percent each further player near an enemy adds to its life. 0: it is as in the game.\n"
+        "Not the bosses of the story: everyone fights their own.");
     setup.pvp = config.Yes("PvP", setup.pvp, "true: players can hurt each other.");
     setup.pvpSlowTime = config.Yes("PvPSlowTime", setup.pvpSlowTime,
         "With PvP, while another player is near:\n"

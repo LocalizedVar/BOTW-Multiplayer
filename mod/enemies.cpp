@@ -4,6 +4,7 @@
 #include "base/system.hpp"
 #include "players.hpp"
 #include "shared_world.hpp"
+#include "tough.hpp"
 
 namespace enemies {
 namespace {
@@ -36,6 +37,8 @@ std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for these
 struct Enemy {
     uint32_t number;                                       // 0: free
     int life;                                              // at the last look
+    int whole;                                             // the life it has in the game
+    bool hurt;                                             // from then on its life only goes down
     int owed;                                              // what this player has taken from it and nobody has been told yet
     bool there, follows;
     uint64_t hit, sent;                                    // when: by this player; told to the server
@@ -62,7 +65,7 @@ Shares What(const char* name) {
     return ui::StartsWith(name + 6, "Golem") || ui::StartsWith(name + 6, "Sandworm") ? kLife : kNothing;
 }
 
-Enemy* Find(uint32_t number, int life) {                   // or a new one; null: too many
+Enemy* Find(uint32_t number, const char* name, int life) { // or a new one; null: too many
     Enemy* unused = nullptr;
     for (Enemy& e : g_Enemies) {
         if (e.number == number) return &e;
@@ -72,6 +75,8 @@ Enemy* Find(uint32_t number, int life) {                   // or a new one; null
     *unused = {};
     unused->number = number;
     unused->life = life;
+    unused->whole = botw::ItemValue(name, "generalLife");
+    unused->hurt = !tough::Unhurt(life, unused->whole, g_Tougher);
     return unused;
 }
 
@@ -111,6 +116,21 @@ void SetLife(Enemy& e, uintptr_t actor, int to) {          // only downwards, an
     e.life = *life;
 }
 
+// As long as nobody has hit it, it has as much life as fits the number of players who are near it now.
+void Grow(Enemy& e, uintptr_t actor, const players::Seen* seen, unsigned others) {
+    if (e.hurt || !g_Tougher) return;
+    const Spot at = Of(actor);
+    unsigned near = 0;
+    for (unsigned i = 0; i < others; ++i) near += at.Far(seen[i].x, seen[i].y, seen[i].z) < kReach * kReach;
+    const int want = tough::Life(e.whole, g_Tougher, near);
+    if (want != e.life) *botw::LifeOf(actor) = e.life = want;
+}
+void GrowAsThere(Enemy& e, uintptr_t actor, int life) {    // likewise, in the game of its owner
+    if (e.hurt || !g_Tougher) return;
+    e.hurt = !tough::Unhurt(life, e.whole, g_Tougher);
+    if (!e.hurt) *botw::LifeOf(actor) = e.life = life;
+}
+
 void Describe(mp::Mob& m, uintptr_t actor, const Enemy& e, bool ask) {
     const botw::Matrix& at = botw::PlaceOf(actor);
     m.number = e.number;
@@ -127,12 +147,13 @@ bool Look(uintptr_t actor, uint32_t number, bool moves, const Spot& link, const 
     const int* life = botw::LifeOf(actor);
     const float far = Of(actor).Far(link);
     if (far > kReach * kReach || !life || *life <= 0) return false;
-    e = Find(number, *life);
+    e = Find(number, botw::NameOf(actor), *life);
     if (!e) return false;
     e->there = true;
     if (*life < e->life) {                                 // nobody but this player's game can have done that
         e->owed += e->life - *life;
         e->hit = now;
+        e->hurt = true;
     } else if (*life > e->life) e->owed = 0;
     e->life = *life;
     // With nobody near or no connection it waits until there is someone to tell.
@@ -142,12 +163,15 @@ bool Look(uintptr_t actor, uint32_t number, bool moves, const Spot& link, const 
     const bool ours = e->hit && now - e->hit < kOursAfterHit, follows = told.number && now - told.heard < kSilent && !ours;
     ask = ours;
     if (follows) {
-        if (told.news && (!e->hit || now - e->hit > kOwnLife)) SetLife(*e, actor, told.last.life);
+        if (told.news && (!e->hit || now - e->hit > kOwnLife)) { GrowAsThere(*e, actor, told.last.life); SetLife(*e, actor, told.last.life); }
         if (moves) Follow(*e, actor, told, now);
         const Spot at = Of(actor);
         // Clearly nearer to this player: two thirds of the other's way and 3 metres less. Or it would go to and fro between two who stand side by side.
         for (unsigned i = 0; i < others; ++i) if (seen[i].number == told.whose) ask = far * 2.25f + 9 < at.Far(seen[i].x, seen[i].y, seen[i].z);
-    } else if (e->follows) e->does[0] = 0;
+    } else {
+        Grow(*e, actor, seen, others);
+        if (e->follows) e->does[0] = 0;
+    }
     e->follows = follows;
     g_Still[e - g_Enemies] = follows && moves ? number : 0;
     return others && (!follows || ask) && now - e->sent >= kTellEvery;
@@ -186,8 +210,10 @@ void Heard(uint32_t whose, const mp::Mob* mobs, unsigned count) {
 }
 
 void Hit(uint32_t number, uint32_t lost) {
-    for (Enemy& e : g_Enemies) if (number && e.number == number)
+    for (Enemy& e : g_Enemies) if (number && e.number == number) {
+        e.hurt = true;
         botw::EachActor([&](uintptr_t a) { if (botw::MapNumberOf(a) == number) SetLife(e, a, e.life - static_cast<int>(lost < 65536 ? lost : 65535)); });
+    }
 }
 
 void Frame(const botw::Matrix& link, uint64_t upTo) {

@@ -184,6 +184,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
     }
     void Taken(uint32_t number, uint32_t who) override { Note("taken %u by %u;", number, who); }
     std::atomic<float> hour{-1};
+    void Tougher(uint16_t percent) override { Note("tougher %d;", percent); }
     void RulesNow(uint16_t r) override { Note("now %d;", r); }
     void Time(float h, bool passed) override {
         hour = h;
@@ -533,7 +534,7 @@ static void Things() {
     const uint16_t p = s.server->Port();
     Playing a(p, "Zelda"), b(p, "Sidon");
     Until([&] { return a.Heard("rules") && b.Heard("rules"); });
-    Check(a.Heard("rules 125 "), "the rules are told");
+    Check(Until([&] { return a.Heard("tougher 50;"); }) && a.Heard("rules 125 "), "the rules are told");
     a.client.Gone(axe);
     a.client.Gone("IsGet_Obj_1");
     Check(Until([&] { return b.Heard(axe); }) && !a.Heard("gone"), "what one takes is gone for the others");

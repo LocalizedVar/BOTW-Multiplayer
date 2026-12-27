@@ -510,6 +510,7 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     if (kind == Kind::Rules) {
         const uint16_t rules = fields.U16();
         const uint32_t world = fields.U32();
+        const uint16_t tougher = fields.U16();
         if (!fields.Ok()) return true;
         const bool same = world == m_World;
         m_World = world;
@@ -519,6 +520,7 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
             for (auto& t : m_Taken) t = {same ? t.number : 0, false};
         }
         to.Rules(rules, same);
+        to.Tougher(tougher);
     } else if (kind == Kind::Claim) {
         const bool good = fields.Name(name), ours = fields.U8() != 0;
         if (good && fields.Ok() && GoodChest(name)) to.Claimed(name, ours);

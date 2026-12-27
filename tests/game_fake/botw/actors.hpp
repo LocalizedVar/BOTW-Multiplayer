@@ -35,6 +35,7 @@ inline uintptr_t HolderOf(uintptr_t a) { return Of(a).holder; }
 inline Bonus& BonusOf(uintptr_t a) { return Of(a).bonus; }
 inline const char* AnimationOf(uintptr_t a) { return Of(a).does.c_str(); }
 inline void Animate(uintptr_t a, const char* does) { Of(a).does = does; }
+inline int ItemValue(const char* actor, const char*, int = 0) { return std::string(actor) == "Enemy_Golem_Junior" ? 300 : 100; }
 inline void End(uintptr_t a) {                             // the game says so before it goes
     if (g_Gone) g_Gone(a);
     g_Actors.remove_if([&](const FakeActor& x) { return &x == &Of(a); });
