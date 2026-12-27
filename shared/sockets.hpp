@@ -58,9 +58,8 @@ inline void DontWait(Socket s, bool dont = true) {
 inline bool OnItsWay() { return errno == EINPROGRESS; }
 inline int Wait(Watched* all, size_t n, int ms) { return poll(all, static_cast<nfds_t>(n), ms); }
 inline int Receive(Socket s, void* to, size_t most) { return static_cast<int>(recv(s, to, most, 0)); }
-inline int Send(Socket s, const void* data, size_t n) {
-    return static_cast<int>(send(s, data, n, MSG_NOSIGNAL));
-}    // or a player who hangs up would end the program
+// MSG_NOSIGNAL: or a player who hangs up would end the program.
+inline int Send(Socket s, const void* data, size_t n) { return static_cast<int>(send(s, data, n, MSG_NOSIGNAL)); }
 // Here a port is only one program's anyway. But without this it stays taken for a minute after the server has ended.
 inline void OnlyMine(Socket s) { const int yes = 1; setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)); }
 

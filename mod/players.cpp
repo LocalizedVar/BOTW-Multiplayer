@@ -92,7 +92,7 @@ void TellWhereLinkIs(const botw::Matrix& link) {
 void Follow(Shown& s, const mp::Other& o) {
     const uint64_t now = base::Ticks();
     if (s.news != o.news) {
-        const float jump = (o.place.x - s.x) * (o.place.x - s.x) + (o.place.y - s.y) * (o.place.y - s.y) + (o.place.z - s.z) * (o.place.z - s.z);
+        const float jump = actors::Squared(o.place.x - s.x, o.place.y - s.y, o.place.z - s.z);
         const bool anew = !s.news || jump > 15 * 15, had = s.posed && !anew;
         s.fromPose = s.pose;
         s.posed = botw::pose::Unpack(o.pose, o.poseSize, s.toPose);
@@ -206,7 +206,7 @@ void MapHere(char (&out)[32]) {
 
 unsigned Near(Seen (&out)[kMostSeen]) {
     unsigned n = 0;
-    for (const Shown& s : g_Shown) if (s.number && s.wanted) out[n++] = {s.number, s.x, s.y, s.z, s.turn};
+    for (const Shown& s : g_Shown) if (s.number && s.wanted) out[n++] = {s.number, s.x, s.y, s.z};
     return n;
 }
 bool SameMap(const mp::Place& place) { char here[32]; MapHere(here); return ui::Eq(here, place.map); }

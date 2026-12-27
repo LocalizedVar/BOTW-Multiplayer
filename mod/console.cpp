@@ -3,6 +3,7 @@
 #include "base/log.hpp"
 #include "base/pad.hpp"
 #include "comfort.hpp"
+#include "folder.hpp"
 #include "players.hpp"
 #include "ui/game_font.hpp"
 #include "way.hpp"
@@ -10,7 +11,7 @@
 using namespace ui;
 
 namespace {
-constexpr const char* kFile = "sd:/BOTW Multiplayer/settings.txt";
+constexpr const char* kFile = MOD_FOLDER "/settings.txt";
 constexpr int kRows = 3;
 constexpr const char* kNames[kRows] = {"Skip cutscenes", "Instant text", "Text goes on by itself"};
 constexpr const char* kKeysInFile[kRows] = {"skip_cutscenes", "instant_text", "text_goes_on"};
@@ -40,7 +41,7 @@ void Console::Load() {
 void Console::Save() {
     Str<256> t;
     for (int r = 0; r < kRows; ++r) t.Add(kKeysInFile[r]).Ch('=').Num(Get(r)).Ch('\n');
-    base::MakeFolder("sd:/BOTW Multiplayer");
+    base::MakeFolder(MOD_FOLDER);
     if (!base::WriteWhole(kFile, t.s, t.n)) Note("This couldn't be saved", true);
 }
 

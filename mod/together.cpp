@@ -5,6 +5,7 @@
 #include "botw/map.hpp"
 #include "botw/weather.hpp"
 #include "botw/world.hpp"
+#include "climates.hpp"
 #include "clock_right.hpp"
 #include "players.hpp"
 #include "shared_world.hpp"
@@ -20,7 +21,7 @@ void (*g_Show)(const char*) = nullptr;
 
 std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for all of these: the client's thread writes them, the game's reads them
 struct { float hour; uint64_t at; bool known, passed; } g_Time{};
-struct { uint8_t climate, weather; bool news; } g_Weather{mp::kNoClimate, mp::kNatural, true};           // news: tell the server what it is here, again
+Climates g_Climates;
 struct { mp::Place to; bool now; } g_Warp{};
 
 bool Rule(mp::Rule rule) { return (shared_world::Rules() & rule) != 0; }
@@ -56,35 +57,17 @@ void OnWait(float hour) {                                  // the server hears o
 // ---- weather ---------------------------------------------------------------
 
 void ShareWeather() {
-    static uint8_t s_Climate = mp::kNoClimate, s_Told = mp::kNatural, s_Last = mp::kNatural;     // what the server knows; what it was a frame ago
-    static uint64_t s_Since = 0;                           // it is s_Last, and nobody else's
     if (!Rule(mp::kSharedWeather)) return;
     const int found = ui::Eq(botw::MapType(), "MainField") ? botw::Climate() : -1;
     const uint8_t climate = found < 0 || found >= mp::kMostClimates ? mp::kNoClimate : static_cast<uint8_t>(found);
-    uint8_t asked;
-    bool news;
+    const uint8_t weather = static_cast<uint8_t>(botw::WeatherNow());
+    uint8_t ask;
     {
         mp::Lock l(g_Busy);
-        asked = climate == mp::kNoClimate || (g_Weather.climate != mp::kNoClimate && g_Weather.climate != climate) ? mp::kNatural : g_Weather.weather;
-        news = g_Weather.news;
-        g_Weather.news = false;
+        ask = g_Climates.Frame(climate, weather, botw::ClockRuns(), base::Ticks(), 2 * kSecond,
+                               [](uint8_t where, uint8_t what) { return g_Client->Weather(where, what); });
     }
-    const uint64_t now = base::Ticks();
-    if (news || climate != s_Climate) {                    // first where we are: the answer may be what the weather has to be
-        s_Climate = climate;
-        s_Told = mp::kNatural;
-        s_Since = now;
-        if (!g_Client->Weather(climate, mp::kNatural)) { mp::Lock l(g_Busy); g_Weather.news = true; }
-    }
-    if (asked != mp::kNatural) {
-        botw::AskForWeather(static_cast<botw::Weather>(asked));
-        s_Since = now;
-        return;
-    }
-    const uint8_t weather = static_cast<uint8_t>(botw::WeatherNow());
-    if (weather != s_Last || !botw::ClockRuns()) { s_Last = weather; s_Since = now; }              // a cutscene's isn't told
-    if (climate == mp::kNoClimate || weather >= mp::kWeathers || weather == s_Told || now - s_Since < 2 * kSecond) return;
-    if (g_Client->Weather(climate, weather)) s_Told = weather;
+    if (ask != mp::kNatural) botw::AskForWeather(static_cast<botw::Weather>(ask));
 }
 
 // ---- going to someone ------------------------------------------------------
@@ -116,7 +99,7 @@ void OnFrame() {
 void Joined() {
     mp::Lock l(g_Busy);
     g_Time.known = g_Time.passed = false;
-    g_Weather = {mp::kNoClimate, mp::kNatural, true};
+    g_Climates.Joined();
 }
 void Time(float hour, bool passed) {
     mp::Lock l(g_Busy);
@@ -124,7 +107,7 @@ void Time(float hour, bool passed) {
 }
 void Weather(uint8_t climate, uint8_t weather) {
     mp::Lock l(g_Busy);
-    g_Weather = {climate, weather < mp::kWeathers ? weather : mp::kNatural, g_Weather.news || weather >= mp::kWeathers};
+    g_Climates.Heard(climate, weather);
 }
 void Warp(const mp::Place& to) {
     mp::Lock l(g_Busy);

@@ -22,6 +22,7 @@
 #include "console.hpp"
 #include "dev/remote.hpp"
 #include "fights.hpp"
+#include "folder.hpp"
 #include "join_menu.hpp"
 #include "players.hpp"
 #include "session_saves.hpp"
@@ -33,15 +34,14 @@
 
 namespace {
 
-constexpr const char* kFolder = "sd:/BOTW Multiplayer";
-constexpr const char* kFile = "sd:/BOTW Multiplayer/connect.txt";
+constexpr const char* kFile = MOD_FOLDER "/connect.txt";
 
 mp::Client g_Client;
 JoinMenu g_Menu;
 Console g_Console;
 ui::Canvas g_Canvas;
 std::atomic<bool> g_Go{false}, g_Running{false};           // the client's thread
-bool g_AtOnce = false, g_Closed = false;                   // the menu's
+bool g_AtOnce = false, g_Closed = false, g_Cancelled = false;              // the menu's
 ui::Str<64> g_Password;                                    // from connect.txt
 
 // ---- connect.txt -----------------------------------------------------------
@@ -68,7 +68,7 @@ void WriteChoice() {
     t.Add("\njoin=").Add(g_AtOnce ? "always" : "ask");
     if (g_Password.n) t.Add("\npassword=").Add(g_Password.s);
     t.Ch('\n');
-    base::MakeFolder(kFolder);
+    base::MakeFolder(MOD_FOLDER);
     base::WriteWhole(kFile, t.s, t.n);
 }
 
@@ -115,11 +115,16 @@ void Join() {
     auto& c = g_Menu.choice;
     unsigned port = 0;
     for (const char* p = c.port.s; *p; ++p) port = port * 10 + static_cast<unsigned>(*p - '0');
+    // What was typed before is kept for the same player there, if the server hasn't called it wrong: it may only have been full.
+    auto& s = g_Client.setup;
+    const bool same = ui::Eq(s.address, c.address.s) && ui::Eq(s.player, c.player.s) && s.port == port;
+    if (g_Password.n || !same) g_Client.GivePassword(g_Password.s);
     mp::Copy(g_Client.setup.address, c.address.s);
     mp::Copy(g_Client.setup.player, c.player.s);
     g_Client.setup.port = static_cast<uint16_t>(port);
     g_Client.Prepare();
-    g_Client.GivePassword(g_Password.s);
+    saves::Joining();
+    g_Cancelled = false;
     WriteChoice();
     if (!s_Thread) { g_Client.Fail("This couldn't be started. Please restart the game."); return; }
     base::Log("joining %s, port %u, as %s", c.address.s, port, c.player.s);
@@ -138,12 +143,12 @@ void Menu() {
     g_Client.Why(why);
     switch (g_Menu.Tick(ui::ReadPad(), state, g_Running, in, g_Client.Known(), why)) {
         case JoinMenu::Wish::Join: Join(); break;
-        case JoinMenu::Wish::Cancel: g_Client.Stop(); break;
+        case JoinMenu::Wish::Cancel: g_Client.Stop(); g_Cancelled = true; break;
         case JoinMenu::Wish::Password: g_Client.GivePassword(g_Menu.Typed()); break;
         case JoinMenu::Wish::Alone: g_Client.Stop(); saves::Decide(saves::kOwn); g_Closed = true; return;
         case JoinMenu::Wish::None: break;
     }
-    if (in && (!theirs || saves::Filled())) {
+    if (in && !g_Cancelled && (!theirs || saves::Filled())) {
         saves::Decide(theirs ? saves::kServer : saves::kOwn);
         g_Closed = true;
         return;
@@ -155,6 +160,7 @@ void Menu() {
 void WatchSaves() {
     static uint64_t s_Since = 0;
     static bool s_Told = false;
+    if (g_Client.Now() == mp::State::Refused) return;      // it has said so itself, and nothing is sent any more
     if (!saves::Unsent()) {
         if (s_Told) Show("Your save is on the server now");
         s_Told = false;

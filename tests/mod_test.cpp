@@ -59,6 +59,14 @@ int main() {
     const auto mb = [](double n, char c) { return std::string(static_cast<size_t>(n * (1 << 20)), c); };
     saves::Start();
     saves::Store()->Clear();
+    const bool before = saves::Filled();
+    saves::Store()->Ready();
+    const bool then = saves::Filled();
+    saves::Joining();
+    Check(!before && then && !saves::Filled(), "what one server has sent doesn't count for the next one");
+    saves::Store()->Ready();
+    saves::Store()->Clear();
+    Check(!saves::Filled(), "nor while its files are being replaced");
     saves::Decide(saves::kServer);
     Write("0/a.sav", "first"); Write("option.sav", "o");
     Check(g_Commit() && saves::Unsent() && Send() == "option.sav:1:o 0/a.sav:5:f " && !saves::Unsent() && Send() == "nothing",

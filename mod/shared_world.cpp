@@ -7,6 +7,7 @@
 #include "enemies.hpp"
 #include "fights.hpp"
 #include "loose.hpp"
+#include "players.hpp"
 #include "together.hpp"
 
 namespace shared_world {
@@ -32,6 +33,7 @@ struct Events final : mp::WorldEvents {
         mp::Lock l(g_Busy);
         g_News.Anew(sameWorld);
         together::Joined();
+        if (!sameWorld) players::Follow(0);                // the numbers of the players begin anew, too
     }
     void RulesNow(uint8_t rules) override { g_Rules = rules; }
     void Time(float hour, bool passed) override { together::Time(hour, passed); }
@@ -89,7 +91,7 @@ botw::May MayOpen(const char* chest) {                     // every frame, on on
 
 // ---- what is gone -----------------------------------------------------------
 
-class Recent {                                             // numbers of things on the map, for half a minute
+class Recent {                                             // numbers of things on the map, for half a minute: a dying enemy takes a few seconds to go
 public:
     void Mark(uint32_t number) {
         auto& e = m_All[m_Next++ % kMost];
@@ -103,11 +105,11 @@ public:
     }
 
 private:
-    static constexpr unsigned kMost = 64;
+    static constexpr unsigned kMost = 256;                 // at most 4 a frame are removed when a player joins, and only of those that are here
     struct { std::atomic<uint32_t> number{0}; std::atomic<uint64_t> at{0}; } m_All[kMost];
     std::atomic<unsigned> m_Next{0};
 };
-Recent g_Told;                                             // everyone knows
+Recent g_Told;                                             // everyone knows that it is gone: here it is about to be
 Recent g_Quiet;                                            // we remove it for others, so it leaves nothing behind
 
 void OnGone(uintptr_t actor) {                             // on several of the game's threads, and sometimes twice for the same
@@ -127,7 +129,8 @@ bool MayDrop(uintptr_t actor) {                            // likewise
     return true;
 }
 
-// Gone for the others while it wasn't awake here: it may be about to be loaded, or asleep.
+// Gone for the others while it wasn't awake here: it may be about to be loaded, or asleep. What is loaded later isn't made at all, because of its flag.
+// So only the last ones matter, and not for longer than Link may stay near something that sleeps.
 struct { uint32_t number; uint64_t since; } g_Awaited[256];
 unsigned g_NextAwaited = 0;
 
@@ -141,14 +144,13 @@ void KillQuietly(uintptr_t enemy) {
 }
 
 void RemoveForOthers(uintptr_t actor) {
-    static constexpr const char* kTaken[] = {"Item_", "Weapon_", "PutRupee", "Animal_",
-                                             "Obj_Arrow", "Obj_BombArrow", "Obj_FireArrow", "Obj_IceArrow", "Obj_ElectricArrow"};
+    static constexpr const char* kTaken[] = {"Item_", "Weapon_", "PutRupee", "Animal_"};
     const char* name = botw::NameOf(actor);
     base::Log("removed for others: %s %u", name, botw::MapNumberOf(actor));
     g_Told.Mark(botw::MapNumberOf(actor));
     g_Quiet.Mark(botw::MapNumberOf(actor));
     if (ui::StartsWith(name, "Enemy_")) return KillQuietly(actor);
-    bool taken = false;
+    bool taken = mp::names::Arrow(name);
     for (const char* k : kTaken) taken = taken || ui::StartsWith(name, k);
     int* life = taken ? nullptr : botw::LifeOf(actor);
     if (life) *life = 0;                                   // it breaks
@@ -158,7 +160,6 @@ void RemoveForOthers(uintptr_t actor) {
 void Remove(const char* thing) {
     const uint32_t number = mp::NumberAtEnd(thing);
     uintptr_t actor = 0;
-    g_Told.Mark(number);
     botw::SetFlag(thing, true);                            // so that it doesn't come back when this part of the world is loaded again
     botw::EachActor([&](uintptr_t a) { if (botw::MapNumberOf(a) == number) actor = a; });
     if (actor) RemoveForOthers(actor);
@@ -196,9 +197,13 @@ void OnFrame() {
     static unsigned s_Frame = 0;
     static uint64_t s_Since = 0;                           // Link is here
     botw::Matrix link;
-    if (!botw::Link(link)) { enemies::Forget(); s_Since = 0; return; }
-    if (!s_Since) s_Since = base::Ticks();
-    if (base::Ticks() - s_Since > kSecond) {               // the game settles first
+    const uint64_t now = base::Ticks();                    // what comes from here on waits for the next frame: a blow and what it has left belong together
+    const bool here = botw::Link(link);
+    if (!here || !s_Since) s_Since = here ? now : 0;
+    const bool settled = here && now - s_Since > kSecond;  // the game does so first
+    if (!settled) { mp::Lock l(g_Busy); g_News.ForgetHits(); }             // meanwhile the others tell what life is left: it would be lost twice
+    if (!here) return enemies::Forget();
+    if (settled) {
         for (int i = 0; i < 64 && NextNews(s_Item); ++i) {
             if (s_Item.kind == NewsItem::kHit) enemies::Hit(s_Item.number, s_Item.lost);
             else loose::Take(s_Item);
@@ -207,7 +212,7 @@ void OnFrame() {
         GoneThing thing;
         for (int i = 0; i < 4 && NextGone(thing); ++i) Remove(thing);      // few at a time: each looks at all actors
     }
-    enemies::Frame(link);
+    enemies::Frame(link, now);
     loose::Frame(link);
 }
 

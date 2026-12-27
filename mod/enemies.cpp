@@ -74,11 +74,12 @@ Enemy* Find(uint32_t number, int life) {                   // or a new one; null
     return unused;
 }
 
-Told Ask(uint32_t number) {
+Told Ask(uint32_t number, uint64_t upTo) {                 // what came after `upTo` is no news yet
     mp::Lock l(g_Busy);
     for (Told& t : g_Told) if (t.number == number) {
-        const Told out = t;
-        t.news = false;
+        Told out = t;
+        out.news = t.news && t.heard <= upTo;
+        t.news = t.news && !out.news;
         return out;
     }
     return {};
@@ -120,7 +121,8 @@ void Describe(mp::Mob& m, uintptr_t actor, const Enemy& e, bool ask) {
 }
 
 // One enemy, for one frame. True if the server is to hear of it: it is ours, or should become ours (`ask`).
-bool Look(uintptr_t actor, uint32_t number, const Spot& link, const players::Seen* seen, unsigned others, uint64_t now, Enemy*& e, bool& ask) {
+bool Look(uintptr_t actor, uint32_t number, const Spot& link, const players::Seen* seen, unsigned others, uint64_t now, uint64_t upTo,
+          Enemy*& e, bool& ask) {
     const int* life = botw::LifeOf(actor);
     const float far = Of(actor).Far(link);
     if (far > kReach * kReach || !life || *life <= 0) return false;
@@ -135,7 +137,7 @@ bool Look(uintptr_t actor, uint32_t number, const Spot& link, const players::See
     // With nobody near or no connection it waits until there is someone to tell.
     if (others && e->owed && g_Client->Hit(number, static_cast<uint16_t>(e->owed > 65535 ? 65535 : e->owed))) e->owed = 0;
 
-    const Told told = others ? Ask(number) : Told{};
+    const Told told = others ? Ask(number, upTo) : Told{};
     const bool ours = e->hit && now - e->hit < kOursAfterHit, follows = told.number && now - told.heard < kSilent && !ours;
     ask = ours;
     if (follows) {
@@ -187,7 +189,7 @@ void Hit(uint32_t number, uint32_t lost) {
         botw::EachActor([&](uintptr_t a) { if (botw::MapNumberOf(a) == number) SetLife(e, a, e.life - static_cast<int>(lost < 65536 ? lost : 65535)); });
 }
 
-void Frame(const botw::Matrix& link) {
+void Frame(const botw::Matrix& link, uint64_t upTo) {
     static mp::Mob s_Tell[mp::kMaxMobs];
     players::Seen seen[players::kMostSeen];
     const bool shared = shared_world::Shared();
@@ -200,7 +202,7 @@ void Frame(const botw::Matrix& link) {
         if (!number || !Moves(botw::NameOf(a)) || shared_world::IsGone(number)) return;
         Enemy* e = nullptr;
         bool ask = false;
-        if (!Look(a, number, Of(link), seen, others, now, e, ask) || tell == mp::kMaxMobs) return;
+        if (!Look(a, number, Of(link), seen, others, now, upTo, e, ask) || tell == mp::kMaxMobs) return;
         e->sent = now;
         Describe(s_Tell[tell++], a, *e, ask);
     });

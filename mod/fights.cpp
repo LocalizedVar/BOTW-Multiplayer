@@ -136,15 +136,16 @@ void Arrows(const botw::Matrix& link, const players::Seen* seen, unsigned n) {
                        0,
                        0,
                        bow + botw::ItemValue(name, "attackPower"),
-                       Squared(x - link.X(), y - link.Y(), z - link.Z()) < 3 * 3,
+                       Squared(x - link.X(), y - link.Y(), z - link.Z()) < 3 * 3,          // ours: enemies' begin elsewhere
                        true,
                        false,
-                       ui::StartsWith(name, "Bomb")};    // enemies' begin elsewhere
+                       ui::StartsWith(name, "Bomb")};
             return;
         }
         a->there = true;
         const float dx = x - a->x, dy = y - a->y, dz = z - a->z, way = Squared(dx, dy, dz);
-        const bool flies = way > 0.35f * 0.35f && way < 40 * 40;           // slower than any flies: it is still on the bow, or stuck
+        // Metres in one frame. Slower than any flies: it is still on the bow, or stuck. Further than any: another has its place in memory by now.
+        const bool flies = way > 0.35f * 0.35f && way < 40 * 40;
         if (a->ours && !a->done && flies) Through(*a, dx, dy, dz, seen, n);
         a->x = x; a->y = y; a->z = z;
         a->dx = flies ? dx : 0; a->dy = flies ? dy : 0; a->dz = flies ? dz : 0;

@@ -2,13 +2,14 @@
 #include "base/files.hpp"
 #include "base/log.hpp"
 #include "base/thread.hpp"
+#include "folder.hpp"
 #include "ui/text_util.hpp"
 
 namespace saves {
 namespace {
 
-constexpr const char* kFolder = "sd:/BOTW Multiplayer/session";
-constexpr const char* kWhich = "sd:/BOTW Multiplayer/session/which.txt";
+constexpr const char* kFolder = MOD_FOLDER "/session";
+constexpr const char* kWhich = MOD_FOLDER "/session/which.txt";
 constexpr unsigned kNames = mp::kMaxSaveFiles;
 constexpr size_t kRoom = 4u << 20;                         // one save of the game is about 1.2 MB
 using Name = ui::Str<64>;
@@ -120,7 +121,8 @@ bool Commit() {
 class SessionStore final : public mp::SaveStore {
 public:
     void Clear() override {
-        base::MakeFolder("sd:/BOTW Multiplayer");
+        g_Filled = false;
+        base::MakeFolder(MOD_FOLDER);
         base::MakeFolder(kFolder);
         char last = 0;
         size_t n = 0;
@@ -180,6 +182,7 @@ SessionStore g_Store;
 void Start() { base::RedirectFiles(Redirect, Commit); }
 void Decide(Whose whose) { g_Whose = whose; base::Log("saves: %s", whose == kServer ? "the server's" : "the player's own"); }
 Whose Decided() { return static_cast<Whose>(g_Whose.load()); }
+void Joining() { g_Filled = false; }
 bool Filled() { return g_Filled; }
 bool Unsent() { return g_Unsent; }
 mp::SaveStore* Store() { return &g_Store; }

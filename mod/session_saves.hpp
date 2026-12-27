@@ -12,6 +12,7 @@ enum Whose : uint32_t { kUndecided, kOwn, kServer };
 void Start();
 void Decide(Whose whose);                                  // once
 Whose Decided();
+void Joining();                                            // a server from now on; what an earlier one has sent doesn't count any more
 bool Filled();                                             // the server's files have arrived
 bool Unsent();                                             // something was saved that the server doesn't have yet
 mp::SaveStore* Store();

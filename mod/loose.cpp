@@ -14,6 +14,7 @@ namespace {
 using namespace actors;
 constexpr uint64_t kSecond = base::kTicksPerSecond;
 constexpr uint64_t kAgain = 4 * kSecond;                   // no answer for that long: the server is told again
+constexpr uint64_t kNoNumber = 10 * kAgain;                // it has ended, and the server still hasn't said its number: nobody has heard of it
 constexpr uint64_t kListed = 6 * kSecond;                  // after joining anew the server has told of everything by then
 constexpr float kShow = 80, kHide = 120;                   // metres: where copies are made, and put away
 constexpr unsigned kMostCopies = 48;                       // at once: each is an actor of the game
@@ -43,8 +44,9 @@ struct { uintptr_t actor; bool there; } g_Known[256];      // lying around by th
 
 std::atomic<uintptr_t> g_Ended[32];
 std::atomic<unsigned> g_NextEnded{0};
-struct Spill { Spot at; std::atomic<uint64_t> when; } g_Spills[8];
-std::atomic<unsigned> g_NextSpill{0};
+struct Spill { Spot at; uint64_t when; } g_Spills[8];      // several threads write these
+unsigned g_NextSpill = 0;
+std::atomic_flag g_SpillsBusy = ATOMIC_FLAG_INIT;
 
 void Free(Loose& l) {
     if (l.state == Loose::kTheirs) l.copy.Remove();
@@ -121,10 +123,8 @@ bool IsOurs(uintptr_t a, const Around& r, int& had) {
     for (const InHand& h : g_InHand) if (h.actor == a && r.now - h.at < 20 * kSecond) { had = h.had; return true; }
     constexpr float kArm = 3.5f, kScatter = 8;             // metres: as far as he lays things down, and as far as they fly out of something
     if (at.Far(r.link) < kArm * kArm) return true;
-    for (const Spill& s : g_Spills) {
-        const uint64_t when = s.when;
-        if (when && r.now - when < 6 * kSecond && at.Far(s.at) < kScatter * kScatter) return true;
-    }
+    mp::Lock l(g_SpillsBusy);
+    for (const Spill& s : g_Spills) if (s.when && r.now - s.when < 6 * kSecond && at.Far(s.at) < kScatter * kScatter) return true;
     return false;
 }
 
@@ -182,7 +182,7 @@ void Follow(Loose& l, uint64_t now) {                      // what has become of
     if (l.ended) {
         l.actor = 0;
         if (l.number) { g_Client->Taken(l.number); Free(l); }              // else it is told once its number is known
-        else if (!l.told || now - l.retell > 10 * kAgain) Free(l);
+        else if (!l.told || now - l.retell > kNoNumber) Free(l);
     } else if (!l.there) {                                 // left behind where the world isn't loaded any more: a copy from now on
         if (!l.told) return Free(l);
         l.state = Loose::kTheirs;
@@ -280,9 +280,8 @@ void Anew(bool sameWorld) {
 
 void Ended(uintptr_t actor) { if (mp::GoodLoose(botw::NameOf(actor))) g_Ended[g_NextEnded++ % 32] = actor; }
 void Spilled(uintptr_t actor) {
-    Spill& s = g_Spills[g_NextSpill++ % 8];
-    s.at = Of(actor);
-    s.when = base::Ticks();
+    mp::Lock l(g_SpillsBusy);
+    g_Spills[g_NextSpill++ % 8] = {Of(actor), base::Ticks()};
 }
 
 void Take(const NewsItem& n) {

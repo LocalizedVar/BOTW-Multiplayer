@@ -97,8 +97,11 @@ inline Digest Pbkdf2(const char* password, const uint8_t* salt, size_t saltSize,
 }
 
 // ---- the login ------------------------------------------------------------
-// Like SCRAM (RFC 5802). The password never leaves the player's machine. The server keeps the salt and `Stored`; neither
-// is enough to log in. Each login proves itself with fresh numbers from both sides, so a recorded one is worth nothing.
+// Like SCRAM (RFC 5802). The password never leaves the player's machine. The server keeps the salt and `Stored`, which are not enough to log in.
+// Each login proves itself with fresh numbers from both sides, so a recorded one can't be used again.
+//
+// But the connection isn't encrypted. Whoever hears a login can try passwords against it at home, as fast as they like. And whoever also has `Stored`,
+// from the server's disk or because they heard the player register, gets the key out of it and can log in as them. Only a VPN helps against that.
 
 inline constexpr size_t kSalt = 16, kNonce = 16;
 inline constexpr uint32_t kRounds = 20000;

@@ -27,6 +27,7 @@ public:
         to = {};
         to.kind = NewsItem::kHit; to.number = enemy; to.lost = lost;
     }
+    void ForgetHits() { for (NewsItem& i : m_Hits) i.kind = NewsItem::kNone; }
     bool Dropped(uint32_t number, uint32_t who, uint32_t theirs, const mp::Thing& thing) {
         return Add({NewsItem::kDropped, false, number, 0, who, theirs, thing});
     }

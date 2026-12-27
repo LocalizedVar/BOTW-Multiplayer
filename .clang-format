@@ -1,4 +1,4 @@
-# Tests are formatted with it; in src only lines that got too long: clang-format -i --lines=<from>:<to> <file>
+# Tests are formatted with it; elsewhere only lines that got too long: clang-format -i --lines=<from>:<to> <file>
 BasedOnStyle: Google
 IndentWidth: 4
 AccessModifierOffset: -4

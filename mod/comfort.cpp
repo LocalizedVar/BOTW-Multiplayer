@@ -9,6 +9,7 @@ namespace comfort {
 namespace {
 
 using botw::Field;
+// Whether something can be there: the console's programs have 39 bits of addresses and nothing in the lowest ones, and the game's objects begin at 8s.
 bool Plausible(uintptr_t p) { return p >= 0x1000000 && p < 0x8000000000ull && (p & 7) == 0; }
 
 // Runs every frame of an event. The game's own skip is used, so that the event ends as if the player had pressed the buttons: with all that it gives and

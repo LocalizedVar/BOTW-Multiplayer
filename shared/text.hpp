@@ -32,15 +32,19 @@ inline bool ReadAddress(const char* s, uint8_t (&out)[4]) {
     return true;
 }
 
-// Lines such as "port=26190": f(const char* key, const char* value) for each. Spaces in the key don't count.
+// Lines such as "port=26190": f(const char* key, const char* value) for each. Spaces in the key don't count, nor those around the value.
+inline bool Blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+
 template <class F> void EachSetting(const char* text, size_t size, F f) {
     constexpr unsigned kRoom = 64;
-    for (size_t i = 0; i < size; ++i) {
+    const bool mark = size >= 3 && text[0] == '\xEF' && text[1] == '\xBB' && text[2] == '\xBF';           // what Windows' editor puts before UTF-8
+    for (size_t i = mark ? 3 : 0; i < size; ++i) {
         char key[kRoom] = {}, value[kRoom] = {};
         unsigned k = 0, v = 0;
         for (; i < size && text[i] != '=' && text[i] != '\n'; ++i) if (text[i] > ' ' && k + 1 < kRoom) key[k++] = text[i];
         if (i == size || text[i] != '=') continue;
-        for (++i; i < size && text[i] != '\n'; ++i) if (text[i] != '\r' && v + 1 < kRoom) value[v++] = text[i];
+        for (++i; i < size && text[i] != '\n'; ++i) if ((v || !Blank(text[i])) && v + 1 < kRoom) value[v++] = text[i];
+        while (v && Blank(value[v - 1])) value[--v] = 0;
         f(static_cast<const char*>(key), static_cast<const char*>(value));
     }
 }
