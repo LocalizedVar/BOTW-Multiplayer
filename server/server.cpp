@@ -22,6 +22,7 @@ constexpr size_t kGoneAtOnce = 500;                        // so many make room 
 constexpr uint64_t kGoneMs = 168 * 60000;                  // between two blood moons, when the game puts them back
 constexpr uint64_t kMobMs = 1500, kHitMs = 6000;           // without a word an enemy is free; who has hit it keeps it that long
 constexpr size_t kMostMobs = 4000;
+constexpr uint64_t kAgainMs = 30000;                       // an enemy that is told to be dead again so soon has not died twice
 constexpr uint64_t kLooseMs = 20 * 60000;
 constexpr uint64_t kStrikeMs = 150;                        // between two blows for the same player
 constexpr int kMostStruck = 16;                            // at once: as many as the mod shows
@@ -461,10 +462,15 @@ bool Server::TakeGone(Peer& p, Reader& fields) {
     const uint32_t number = NumberAtEnd(name);
     if (!m_Setup.sharedWorld || !number) return true;
     if (!m_Gone.contains(number) && m_Gone.size() >= kMostGone) MakeRoomForGone();
+    const auto before = m_Gone.find(number);
+    const bool died = before == m_Gone.end() || Now() - before->second.since > kAgainMs;
     m_Gone[number] = {name, p.number, Now()};
     Writer m(Kind::Gone);
     m.Text(name).U32(p.number);
     SendAll(0, m, &p);                                     // also when it was gone before: then it had come back for them
+    const std::string thing = name;                        // "MainField_Enemy_Bokoblin_Junior_1234"
+    const size_t from = thing.find('_') + 1;
+    if (died && thing.compare(from, 6, "Enemy_") == 0) m_Events->Killed(p.number, thing.substr(from, thing.rfind('_') - from).c_str());
     return true;
 }
 

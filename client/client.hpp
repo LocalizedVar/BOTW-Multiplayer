@@ -65,6 +65,9 @@ public:
     virtual void Moon(bool tonight) = 0;                   // see Kind::Moon
     virtual void Warp(const Place& to) = 0;
     virtual void HelpedUp(uint32_t who) = 0;               // see Kind::Down
+    virtual void Board(const char* title, const BoardLine* lines, unsigned count) = 0;           // see Kind::Board
+    virtual void Countdown(const char* text, uint16_t seconds) = 0;
+    virtual void Give(const char* item) = 0;
     virtual void Found(uint8_t what, const char* who) = 0; // see Kind::Found. May come again
 protected:
     ~WorldEvents() = default;

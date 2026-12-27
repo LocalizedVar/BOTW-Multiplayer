@@ -473,7 +473,8 @@ bool Client::Take(Kind kind, Reader fields) {
             return true;
         }
         case Kind::Rules: case Kind::Claim: case Kind::Gone: case Kind::Mobs: case Kind::Hit: case Kind::Strike: case Kind::Drop: case Kind::Taken:
-        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp: case Kind::Found: case Kind::Moon:
+        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp: case Kind::Found: case Kind::Moon: case Kind::Board:
+        case Kind::Countdown: case Kind::Give:
             return !setup.world || TakeWorld(kind, fields);
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);
         case Kind::SaveKept:
@@ -571,6 +572,21 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     } else if (kind == Kind::HelpUp) {
         const uint32_t who = fields.U32();
         if (fields.Ok()) to.HelpedUp(who);
+    } else if (kind == Kind::Board) {
+        char title[kMaxText + 1];
+        BoardLine lines[kMaxBoard];
+        fields.Text(title);
+        const uint8_t n = fields.U8();
+        for (uint8_t i = 0; i < n && i < kMaxBoard; ++i) { fields.Text(lines[i].left); fields.Text(lines[i].right); }
+        if (fields.Ok() && n <= kMaxBoard) to.Board(title, lines, n);
+    } else if (kind == Kind::Countdown) {
+        char text[kMaxText + 1];
+        fields.Text(text);
+        const uint16_t seconds = fields.U16();
+        if (fields.Ok()) to.Countdown(text, seconds);
+    } else if (kind == Kind::Give) {
+        const bool good = fields.Name(name);
+        if (good && fields.Ok() && name[0] && GoodItem(name)) to.Give(name);
     } else if (kind == Kind::Found) {
         const uint8_t what = fields.U8();
         char who[kMaxText + 1];

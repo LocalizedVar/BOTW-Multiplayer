@@ -19,7 +19,7 @@
  */
 #include <stdint.h>
 
-#define MP_PLUGIN_API 3                                     /* 2: `opened`. 3: what is marked with "since 3" */
+#define MP_PLUGIN_API 4                                     /* 2: `opened`. 3 and 4: what is marked with "since 3" and "since 4" */
 #define MP_MOST_TEAMS 8
 #ifdef _WIN32
 #define MP_PLUGIN_VISIBLE __declspec(dllexport)
@@ -70,9 +70,22 @@ typedef struct MpServer {                                   /* what a plugin can
     void (*set_hour)(float hour, int passed);
     /* for everyone, everywhere; see above. Without effect while the rule SharedWeather is off */
     void (*set_weather)(int weather);
-    /* "PvP", "PvPSlowTime", "FriendlyFire", "NameTags", "FindPlayers", "WarpToPlayers", "SharedTime", "SharedWeather": as in server.cfg, until the
-     * server ends. 0: there is no such one, or it can't change while playing */
+    /* "PvP", "PvPSlowTime", "FriendlyFire", "NameTags", "FindPlayers", "WarpToPlayers", "SharedTime", "SharedWeather", "HelpUp", "SharedBloodMoon",
+     * "SharedDiscoveries": as in server.cfg, until the server ends. 0: there is no such one, or it can't change while playing */
     int (*set_rule)(const char* name, int on);
+
+    /* All of the following since 4. In the first three 0 is everyone who is here now: tell who comes later in `joined`. */
+    /* A board at the right of the screen, until the next one. `lines`: up to 10, with \n between them; what comes after a \t in a line stands at its
+     * right end, such as "Zelda\t12". Letters as in English. Both "": no board */
+    void (*board)(uint32_t player, const char* title, const char* lines);
+    /* a short text with a clock that goes down to 0:00. A new one takes its place; 0 seconds: none */
+    void (*countdown)(uint32_t player, const char* text, int seconds);
+    /* an item for the player's bag, by its name in the game, such as "PutRupee_Gold" or "Weapon_Sword_001". They get it when their game can, and are
+     * told if there is no room. 0: nobody is there, or it is nothing that lies in a chest of the game: other things could harm a save */
+    int (*give)(uint32_t player, const char* item);
+    /* quarters of a heart. `most`: how many they can have, `down`: 1 = they need help, see HelpUp in server.cfg; both may be null. -1: not known yet */
+    int (*health)(uint32_t player, int* most, int* down);
+    int (*blood_moon)(void);                                /* one for all at the next midnight. 0: SharedTime or SharedBloodMoon is off */
 } MpServer;
 
 typedef struct MpPlugin {                                   /* what a plugin wants to hear; leave the rest 0 */
@@ -96,6 +109,11 @@ typedef struct MpPlugin {                                   /* what a plugin wan
     int (*warping)(uint32_t player, uint32_t to);
     /* since 3. A blow or an arrow has reached another player, never one of the same team without FriendlyFire. 0: it does nothing. Only with PvP */
     int (*hurting)(uint32_t player, uint32_t whom, uint32_t quarter_hearts);
+    /* since 4. An enemy of the map has died in this player's game, such as "Enemy_Bokoblin_Junior". That is mostly, not always, who has killed it.
+     * Only with SharedWorld, and not for the bosses of the story */
+    void (*killed)(uint32_t player, const char* enemy);
+    /* since 4. The last heart is gone. `by`: another player, or 0. Not while a friend can still help them up */
+    void (*beaten)(uint32_t player, uint32_t by);
 } MpPlugin;
 
 typedef int (*MpPluginLoadFunction)(const MpServer* server, MpPlugin* plugin);

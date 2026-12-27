@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -95,10 +96,33 @@ float Hour() { return static_cast<float>(g_Server->Hour()); }
 void SetHour(float hour, int passed) { g_Server->SetHour(static_cast<double>(hour), passed != 0); }
 void SetWeather(int weather) { g_Server->SetWeather(weather >= 0 && weather < kWeathers ? static_cast<uint8_t>(weather) : kNatural); }
 int SetRule(const char* name, int on) { return g_Server->SetRule(name, on != 0); }
+void Board(uint32_t to, const char* title, const char* lines) {
+    std::vector<std::pair<std::string, std::string>> all;
+    std::istringstream in(lines ? lines : "");
+    for (std::string line; std::getline(in, line);) {
+        const size_t tab = line.find('\t');
+        all.emplace_back(line.substr(0, tab), tab == std::string::npos ? "" : line.substr(tab + 1));
+    }
+    g_Server->Board(to, title ? title : "", all);
+}
+void Countdown(uint32_t to, const char* text, int seconds) {
+    g_Server->Countdown(to, text ? text : "", static_cast<uint16_t>(std::clamp(seconds, 0, 65535)));
+}
+int GiveItem(uint32_t to, const char* item) { return g_Server->Give(to, item ? item : ""); }
+int Health(uint32_t player, int* most, int* down) {
+    int life = 0, all = 0;
+    bool lies = false;
+    if (!g_Server->HealthOf(player, life, all, lies)) return -1;
+    if (most) *most = all;
+    if (down) *down = lies;
+    return life;
+}
+int BloodMoon() { return g_Server->SetMoon(); }
 static_assert(MP_RAIN_IN_THE_SUN == kWeathers - 1);
 
 const MpServer kServer = {MP_PLUGIN_API, Log, Setting, Folder, Players, PlayerName, PlayerPlace, Say, Kick, SendTo,
-                          ShowName, LetFind, Warp, SetTeam, Team, Hour, SetHour, SetWeather, SetRule};
+                          ShowName, LetFind, Warp, SetTeam, Team, Hour, SetHour, SetWeather, SetRule,
+                          Board, Countdown, GiveItem, Health, BloodMoon};
 
 }  // namespace
 
@@ -176,6 +200,8 @@ bool Plugins::Hurting(uint32_t n, uint32_t whom, uint32_t quarters) {
     for (const auto& p : m_All) if (p->does.hurting && !p->does.hurting(n, whom, quarters)) return false;
     return true;
 }
+void Plugins::Killed(uint32_t n, const char* enemy) { for (const auto& p : m_All) if (p->does.killed) p->does.killed(n, enemy); }
+void Plugins::Beaten(uint32_t n, uint32_t by) { for (const auto& p : m_All) if (p->does.beaten) p->does.beaten(n, by); }
 bool Plugins::Saving(uint32_t n, const std::string& file, const std::string& content) {
     for (const auto& p : m_All) if (p->does.saving && !p->does.saving(n, file.c_str(), content.data(), static_cast<uint32_t>(content.size()))) return false;
     return true;

@@ -7,4 +7,6 @@ namespace shared_chests {
 // `show` is for the player: what they got from a chest someone else opened.
 void Start(mp::Client& client, void (*show)(const char* text));
 
+const char* NameOf(const char* item);                      // for people
+
 }  // namespace shared_chests

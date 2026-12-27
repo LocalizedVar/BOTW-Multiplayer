@@ -28,8 +28,17 @@ static long Hidden() {
     return static_cast<long>(std::count_if(all.begin(), all.end(), [](uint32_t p) { return g_Server->team(p) == kHides; }));
 }
 
+static const char* Doing() { return g_Step == kHiding ? "Hide!" : "Seeking"; }
+static void ShowBoard() {                                  // who seeks
+    std::string lines;
+    for (uint32_t p : Here()) if (g_Server->team(p) == kSeeks) lines += Name(p) + "\n";
+    g_Server->board(0, (std::to_string(Hidden()) + " hidden, looking for them:").c_str(), lines.c_str());
+}
+
 static void End(const std::string& how) {
     g_Server->say(0, how.c_str());
+    g_Server->board(0, "", "");
+    g_Server->countdown(0, "", 0);
     for (uint32_t p : Here()) g_Server->set_team(p, 0);
     g_Server->show_name(0, 0, 1);
     g_Server->let_find(0, 0, 1);
@@ -46,13 +55,12 @@ static void Begin(const std::vector<uint32_t>& all) {      // the next one after
     g_Step = kHiding;
     g_Left = 1000 * Seconds("SecondsToHide", "60");
     g_Server->say(0, (Name(g_LastSeeker) + " seeks! Hide within " + std::to_string(g_Left / 1000) + " seconds").c_str());
+    g_Server->countdown(0, Doing(), static_cast<int>(g_Left / 1000));
+    ShowBoard();
 }
 
 static void Tick(uint32_t ms) {
-    const long before = g_Left;
     g_Left -= static_cast<long>(ms);
-    if (g_Step != kWaiting && before / 10000 != g_Left / 10000 && g_Left > 0 && g_Left < 30000)
-        g_Server->say(0, (std::to_string(before / 10000 * 10) + " seconds left").c_str());
     if (g_Left > 0) return;
     g_Left = 0;
     if (g_Step == kWaiting) {
@@ -62,6 +70,7 @@ static void Tick(uint32_t ms) {
         g_Step = kSeeking;
         g_Left = 1000 * Seconds("SecondsToSeek", "300");
         g_Server->say(0, (Name(g_LastSeeker) + " is coming!").c_str());
+        g_Server->countdown(0, Doing(), static_cast<int>(g_Left / 1000));
     } else End(std::to_string(Hidden()) + " were not found. Well hidden!");
 }
 
@@ -70,7 +79,8 @@ static int Hurting(uint32_t player, uint32_t whom, uint32_t) {
     if (g_Step == kSeeking && g_Server->team(player) == kSeeks && g_Server->team(whom) == kHides) {
         g_Server->set_team(whom, kSeeks);                  // and helps from now on
         g_Server->say(0, (Name(player) + " has found " + Name(whom)).c_str());
-        if (!Hidden()) End("All were found!");
+        if (Hidden()) ShowBoard();
+        else End("All were found!");
     }
     return 0;
 }
@@ -82,6 +92,8 @@ static void Joined(uint32_t player) {                      // in the middle of a
         g_Server->show_name(way ? player : 0, way ? 0 : player, 0);
         g_Server->let_find(way ? player : 0, way ? 0 : player, 0);
     }
+    g_Server->countdown(player, Doing(), static_cast<int>(g_Left / 1000));
+    ShowBoard();
 }
 
 static void Left(uint32_t player) {                        // is still among the players while this runs
@@ -93,11 +105,11 @@ static void Left(uint32_t player) {                        // is still among the
 }
 
 MP_PLUGIN int MpPluginLoad(const MpServer* server, MpPlugin* plugin) {
-    if (server->api < 3) return 0;                         // names and teams are new in 3
+    if (server->api < 4) return 0;                         // the board and the countdown are new in 4
     g_Server = server;
     g_Me = plugin;
     plugin->name = "HideAndSeek";
-    plugin->version = "1.0";
+    plugin->version = "1.1";
     plugin->tick = Tick;
     plugin->hurting = Hurting;
     plugin->joined = Joined;

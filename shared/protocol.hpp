@@ -88,6 +88,12 @@ enum class Kind : uint8_t {
 
     Moon = 42,       // c: in the player's game there will be a blood moon tonight. s: u8 1 = there is one for all tonight, 0 = it is over: midnight
 
+    // From plugins of the server, for the screen and the bag.
+    Board = 43,      // s: text title, u8 how many lines up to kMaxBoard, for each two texts, left and right. No title and no lines:
+                     // away with it
+    Countdown = 44,  // s: text, u16 seconds; 0: away with it
+    Give = 45,       // s: text the item, as in a chest
+
     // Everything else.
     Say = 30,        // s: text for the screen
     Addon = 31,      // both: text channel, bytes. Between a plugin of the server and a mod
@@ -119,6 +125,9 @@ inline constexpr uint8_t kNoClimate = 255, kNatural = 255, kMostClimates = 32, k
 // Shrines are 0 to 119, towers kFirstTower + 1 to 15: the numbers in the game's names. One tower belongs to the story, everyone needs their own.
 inline constexpr uint8_t kFirstTower = 120, kFinds = kFirstTower + 16, kStoryTower = 7;
 inline constexpr bool GoodFind(uint8_t what) { return what < kFinds && what != kFirstTower && what != kFirstTower + kStoryTower; }
+
+inline constexpr unsigned kMaxBoard = 10;                    // lines
+struct BoardLine { char left[kMaxText + 1], right[kMaxText + 1]; };
 
 struct Mob {                                               // an enemy that belongs to the map
     uint32_t number;                                       // on the map

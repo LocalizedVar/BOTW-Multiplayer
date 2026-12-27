@@ -27,7 +27,7 @@
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 static const char *const kWelcome = "Welcome.dll", *const kBroken = "Broken.dll", *const kHide = "HideAndSeek.dll",
-                  *const kCommands = "Commands.dll",
+                  *const kHunt = "Hunt.dll", *const kCommands = "Commands.dll",
                   *const kCantLoad = "plugin Broken: Windows can't load it";
 #else
 #include <unistd.h>
@@ -38,7 +38,7 @@ static void strcpy_s(char (&to)[N], const char* from) {
 }
 #define sprintf_s snprintf
 static const char *const kWelcome = "Welcome.so", *const kBroken = "Broken.so", *const kHide = "HideAndSeek.so",
-                  *const kCommands = "Commands.so",
+                  *const kHunt = "Hunt.so", *const kCommands = "Commands.so",
                   *const kCantLoad = "plugin Broken: Linux can't load it";
 #endif
 using namespace mp;
@@ -194,6 +194,13 @@ struct Playing final : WorldEvents {    // a client on its own thread
     void Moon(bool tonight) override { Note("moon %d;", tonight); }
     void Warp(const Place& to) override { Note("warp %s %.0f;", to.map, to.x); }
     void HelpedUp(uint32_t who) override { Note("helped by %u;", who); }
+    void Board(const char* title, const BoardLine* lines, unsigned count) override {
+        std::string all;
+        for (unsigned i = 0; i < count; ++i) all += std::string("|") + lines[i].left + "=" + lines[i].right;
+        Note("board %s%.150s;", title, all.c_str());
+    }
+    void Countdown(const char* text, uint16_t seconds) override { Note("count %.20s %d;", text, seconds); }
+    void Give(const char* item) override { Note("give %s;", item); }
     void Found(uint8_t what, const char* who) override { Note("found %u %s;", what, who); }
 };
 
@@ -1259,7 +1266,7 @@ static void Game(const std::filesystem::path& home, const char* plugins) {
     setup.port = 0;
     setup.pvp = false;    // the game switches it on
     Running s(setup, home / "plugins");
-    Check(s.Said("plugin HideAndSeek 1.0"), "the example is loaded");
+    Check(s.Said("plugin HideAndSeek 1.1"), "the example is loaded");
     Playing a(s.server->Port(), "Zelda");
     Until([&] { return a.Heard("rules"); });
     Playing b(s.server->Port(), "Sidon");
@@ -1268,14 +1275,32 @@ static void Game(const std::filesystem::path& home, const char* plugins) {
     b.client.At(At("MainField", 10));
     Check(Until([&] { return a.Shown("Zelda seeks!") && b.Shown("Zelda seeks!"); }, 9000), "it begins when two are there");
     Check(Until([&] { return !See(a.client, "Sidon").tag && See(a.client, "Sidon").team == 2; }), "no name, no place, two teams");
+    Check(Until([&] { return b.Heard("count Hide! 5;board 1 hidden, looking for them:|Zelda=;"); }), "a countdown, and a board with who seeks");
     a.client.Strike(b.client.Number(), 4, false);
     net::Sleep(300);
     Check(!b.Shown("has found") && !b.Heard("struck"), "nobody is found, or hurt, before the time");
     Until([&] { return a.Shown("Zelda is coming!"); }, 9000);
     a.client.Strike(b.client.Number(), 4, false);
     Check(Until([&] { return b.Shown("Zelda has found Sidon") && b.Shown("All were found!"); }) && !b.Heard("struck"), "a hit finds, and doesn't hurt");
+    Check(Until([&] { return b.Heard("board ;count  0;"); }), "the board goes");
     Check(Until([&] { return See(a.client, "Sidon").tag == 15 && !See(a.client, "Sidon").team; }), "then all is as before");
     Check(Until([&] { return a.Shown("Sidon seeks!"); }, 9000), "and the next one seeks");
+}
+
+// Another one: points for enemies.
+static void Hunt(const std::filesystem::path& home, const char* plugins) {
+    std::filesystem::create_directories(home / "hunt" / "Hunt");
+    std::filesystem::copy_file(std::filesystem::path(plugins) / kHunt, home / "hunt" / kHunt);
+    std::ofstream(home / "hunt" / "Hunt" / "config.cfg") << "SecondsBetween = 1\nSeconds = 10\n";
+    Running s(ServerSetup{.port = 0}, home / "hunt");
+    Playing a(s.server->Port(), "Zelda"), b(s.server->Port(), "Sidon");
+    Check(Until([&] { return a.Heard("count Hunt 10;") && b.Heard("|Zelda=0|Sidon=0;"); }, 5000), "a hunt begins with a board and a countdown");
+    b.client.Gone("MainField_Enemy_Lynel_Junior_11");
+    a.client.Gone("MainField_Enemy_Bokoblin_Middle_12");
+    a.client.Gone("MainField_Barrel_13");
+    Check(Until([&] { return a.Heard("board Hunt|Sidon=20|Zelda=2;"); }), "better enemies give more points, and the best hunter is the first");
+    Check(Until([&] { return a.Shown("Sidon wins the hunt with 20 points") && b.Heard("give PutRupee_Gold;"); }, 14000) && !a.Heard("give"),
+          "who has most gets a prize");
 }
 
 // ---- logins and saves ------------------------------------------------------
@@ -1689,6 +1714,24 @@ static void Addons(const std::filesystem::path& home, const char* plugins) {
                   Until([&] { return a.Heard("weather 255 255;"); }),
               "makes it rain, and stop");
         Check(ask("rule_off", "PvP", "1") && Until([&] { return a.Heard("now 124;"); }) && ask("rule_off", "Nonsense", "0"), "changes a rule");
+        Check(ask("board", "a\t1\nb", "done") && Until([&] { return a.Heard("board Title|a=1|b=;"); }) &&
+                  ask("board", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12", "done") &&
+                  Until([&] { return a.Heard("|9=|10=;"); }), "shows a board with up to ten lines");
+        Check(ask("count", "90", "done") && Until([&] { return a.Heard("count Hurry 90;"); }) && ask("count", "-5", "done") &&
+                  Until([&] { return a.Heard("count Hurry 0;"); }), "and a countdown");
+        Check(ask("give", "PutRupee_Gold", "1") && Until([&] { return a.Heard("give PutRupee_Gold;"); }) && ask("give", "Enemy_Ganon", "0") &&
+                  ask("give", "", "0"),
+              "gives what lies in chests, and nothing else");
+        const bool unknown = ask("health", "", "-1/0/0");
+        a.client.Health(7, 12);
+        a.client.Down(true);
+        Check(unknown && Until([&] { return ask("health", "", "7/12/1"); }), "knows how a player is");
+        a.client.Gone("MainField_Enemy_Bokoblin_Junior_1234");
+        a.client.Gone("MainField_Enemy_Bokoblin_Junior_1234");
+        a.client.Gone("MainField_Barrel_99");
+        a.client.Beaten(0);
+        Check(Until([&] { return ask("happened", "", "Enemy_Bokoblin_Junior;beaten by 0;"); }), "hears of enemies, once each, and of who is beaten");
+        Check(ask("moon", "", "1") && Until([&] { return a.Heard("moon 1;"); }), "and makes a blood moon");
         Check(ask("say", std::string(400, 'a'), "done") && a.Shown(std::string(255, 'a').c_str()) && !a.Shown(std::string(256, 'a').c_str()),
               "says what fits");
         a.client.SendAddon("kick", "Enough", 6);
@@ -1812,7 +1855,7 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
         BloodMoon();
         WeatherHere();
         TimeAndWeather();
-    } else if (part == "game") Game(home, argv[2]);
+    } else if (part == "game") { Game(home, argv[2]); Hunt(home, argv[2]); }
     else if (part == "saves") Saves(home);
     else if (part == "addons") Addons(home, argv[2]);
     else return 2;

@@ -23,6 +23,8 @@ public:
     bool Waiting(uint32_t player, float hour) override;
     bool Warping(uint32_t player, uint32_t to) override;
     bool Hurting(uint32_t player, uint32_t whom, uint32_t quarters) override;
+    void Killed(uint32_t player, const char* enemy) override;
+    void Beaten(uint32_t player, uint32_t by) override;
     bool Saving(uint32_t player, const std::string& file, const std::string& content) override;
 
     struct Plugin;

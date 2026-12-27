@@ -9,8 +9,10 @@
 //   fights          players against each other
 //   help            who loses the last heart near a friend can be helped up
 //   together        the same time and weather for all, and going to another player
+//   addons          a board, a countdown and items, from plugins of the server
 //   console         D-Pad down and A: settings, and who is here
 //   comfort         what those settings do: skipping cutscenes, faster text
+#include "addons.hpp"
 #include "base/files.hpp"
 #include "base/hook.hpp"
 #include "base/log.hpp"
@@ -185,7 +187,7 @@ void OnFrame(base::screen::Size) {
     g_Canvas.Begin(ui::GameFont());
     if (!g_Closed) Menu();
     if (g_Closed) {
-        if (!g_Console.IsOpen()) { players::DrawNames(g_Canvas); help::Draw(g_Canvas); }
+        if (!g_Console.IsOpen()) { addons::Draw(g_Canvas); players::DrawNames(g_Canvas); help::Draw(g_Canvas); }
         g_Console.Tick(g_Canvas, g_Client, shared_world::Rules());
         WatchSaves();
         DrawLines(g_Canvas);
@@ -214,6 +216,7 @@ void ModMain() {
     fights::Start(g_Client, Show);
     help::Start(g_Client, Show);
     together::Start(g_Client, Show);
+    addons::Start(g_Client, Show);
     comfort::Start();
     dev::StartRemote();
     base::Log("%s started, %u hooks set, %u failed", MOD_VERSION, base::HookCount(), base::HooksFailed());

@@ -40,6 +40,12 @@ int InPouch(const char*) { return g_InPouch; }
 namespace fights { void Struck(uint32_t, uint16_t, bool) {} }
 namespace help { void HelpedUp(uint32_t) {} }
 namespace discoveries { void Heard(uint8_t, const char*) {} }
+namespace addons {
+void Joined() {}
+void Board(const char*, const mp::BoardLine*, unsigned) {}
+void Countdown(const char*, unsigned) {}
+void Give(const char*) {}
+}  // namespace addons
 namespace together {
 void Joined() {}
 void Time(float, bool) {}

@@ -1,5 +1,6 @@
 #include "shared_world.hpp"
 #include "actors.hpp"
+#include "addons.hpp"
 #include "base/log.hpp"
 #include "base/system.hpp"
 #include "botw/chests.hpp"
@@ -36,6 +37,7 @@ struct Events final : mp::WorldEvents {
         mp::Lock l(g_Busy);
         g_News.Anew(sameWorld);
         together::Joined();
+        addons::Joined();
         if (!sameWorld) players::Follow(0);                // the numbers of the players begin anew, too
     }
     void Tougher(uint16_t percent) override { enemies::g_Tougher = percent; }
@@ -51,6 +53,9 @@ struct Events final : mp::WorldEvents {
     }
     void Warp(const mp::Place& to) override { together::Warp(to); }
     void HelpedUp(uint32_t who) override { help::HelpedUp(who); }
+    void Board(const char* title, const mp::BoardLine* lines, unsigned count) override { addons::Board(title, lines, count); }
+    void Countdown(const char* text, uint16_t seconds) override { addons::Countdown(text, seconds); }
+    void Give(const char* item) override { addons::Give(item); }
     void Found(uint8_t what, const char* who) override { discoveries::Heard(what, who); }
     void Gone(const char* thing, uint32_t) override {
         mp::Lock l(g_Busy);

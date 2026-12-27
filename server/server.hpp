@@ -46,6 +46,7 @@ public:
     virtual bool Waiting(uint32_t, float /*hour*/) { return true; }                    // false: the time stays as it was, for them too
     virtual bool Warping(uint32_t, uint32_t /*to*/) { return true; }
     virtual bool Hurting(uint32_t, uint32_t /*whom*/, uint32_t /*quarters*/) { return true; }
+    virtual void Killed(uint32_t, const char* /*enemy*/) {}
     virtual void Beaten(uint32_t, uint32_t /*by: another player, or 0*/) {}
     virtual bool Saving(uint32_t, const std::string& /*file*/, const std::string& /*content*/) { return true; }
 };
@@ -76,6 +77,11 @@ public:
     bool SetRule(const std::string& name, bool on);        // as in server.cfg. False: there is no such one, or it can't change while playing
     // Only on the map they are on, which `to` may leave out. False: they aren't in the world, or there is no such place. Their game may still not do it.
     bool Warp(uint32_t player, Place to);
+    // Party.cpp. For their screens and their bags; 0 is everyone who is here now. A line has a left and a right end; at most kMaxBoard of them.
+    void Board(uint32_t to, const std::string& title, const std::vector<std::pair<std::string, std::string>>& lines);
+    void Countdown(uint32_t to, const std::string& text, uint16_t seconds);
+    bool Give(uint32_t to, const std::string& item);       // false: nobody there, or no such item
+    bool HealthOf(uint32_t player, int& life, int& most, bool& down) const;                                // false: not known
     double Hour() const;
     void SetHour(double hour, bool passed);                // passed: a day ends at midnight, as if they had waited
     bool SetMoon();                                        // a blood moon tonight. False: SharedBloodMoon or SharedTime is off

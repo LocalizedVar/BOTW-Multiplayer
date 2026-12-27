@@ -1,9 +1,11 @@
-// How the players fare together: hearts next to names, helping each other up, what they have found. What they know of each other is in together.cpp.
+// How the players fare together: hearts next to names, helping each other up, what they have found, what plugins show and give.
+// What they know of each other is in together.cpp.
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
 #include "config.hpp"
+#include "known.hpp"
 #include "peer.hpp"
 #include "server.hpp"
 
@@ -81,6 +83,39 @@ bool Server::TakeBeaten(Peer& p, Reader& fields) {
     p.beaten = Now();
     const bool so = by && by == p.hurtBy && Find(by) && Now() - p.hurtAt < kBlameMs;                   // else it is only what the game says
     m_Events->Beaten(p.number, so ? by : 0);
+    return true;
+}
+
+// ---- for plugins ------------------------------------------------------------------
+
+void Server::Board(uint32_t to, const std::string& title, const std::vector<std::pair<std::string, std::string>>& lines) {
+    Writer m(Kind::Board);
+    const auto n = static_cast<uint8_t>(lines.size() < kMaxBoard ? lines.size() : kMaxBoard);
+    m.Text(title.c_str()).U8(n);
+    for (uint8_t i = 0; i < n; ++i) m.Text(lines[i].first.c_str()).Text(lines[i].second.c_str());
+    SendAll(to, m);
+}
+
+void Server::Countdown(uint32_t to, const std::string& text, uint16_t seconds) {
+    Writer m(Kind::Countdown);
+    m.Text(text.c_str()).U16(seconds);
+    SendAll(to, m);
+}
+
+bool Server::Give(uint32_t to, const std::string& item) {  // only what is in chests: anything else could harm a save
+    if (item.empty() || !known::Item(item) || (to ? !Find(to) : !Players())) return false;
+    Writer m(Kind::Give);
+    m.Text(item.c_str());
+    SendAll(to, m);
+    return true;
+}
+
+bool Server::HealthOf(uint32_t player, int& life, int& most, bool& down) const {
+    const Peer* p = Find(player);
+    if (!p || !p->most) return false;
+    life = p->life;
+    most = p->most;
+    down = p->down;
     return true;
 }
 

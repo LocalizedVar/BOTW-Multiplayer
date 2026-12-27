@@ -27,11 +27,6 @@ void (*g_Show)(const char*) = nullptr;
 constexpr struct { const char *item, *name; } kNames[] = {
 #include "item_names.inc"
 };
-const char* NameOf(const char* item) {
-    for (const auto& n : kNames) if (ui::Eq(n.item, item)) return n.name;
-    return item;
-}
-
 void OnTheirs(const char* chest, const char* item, const char* who) {      // on the client's thread
     const uint32_t number = mp::NumberAtEnd(chest);
     const unsigned n = g_Count;
@@ -88,6 +83,11 @@ void OnFrame() {
 }
 
 }  // namespace
+
+const char* NameOf(const char* item) {
+    for (const auto& n : kNames) if (ui::Eq(n.item, item)) return n.name;
+    return item;
+}
 
 void Start(mp::Client& client, void (*show)(const char*)) {
     g_Client = &client;
