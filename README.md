@@ -103,7 +103,7 @@ A server that was there before gets the new settings added to its file with thes
 -   The server forgets what is gone at a blood moon (`SharedBloodMoon`), after 168 minutes, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
 -   Taluses and Moldugas: everyone sees their own move, but their life is the same for all, and so is their end.
 -   With `TougherEnemies` an enemy gets its life when it is still unhurt: half as much again for each further player within 100 m, as it comes from the server. It keeps
-    it when they go. Weapons and armour are as ever.
+    it when they go. Weapons and armour are as ever. **The life bar stays full until only the usual life is left**, and goes down from there.
 -   Not shared: the bosses of the story, enemies that appear at random at night, animals except insects.
 -   Two who take the same thing within the time of their connection may both get it. With chests that is rare: the mod asks the server first, but opens the chest
     all the same if there is no answer within 1.5 seconds, or no connection. Better twice than never.
@@ -196,7 +196,7 @@ each other one within 250 m in the same place; the server leaves it out for the 
 -   Who drops something and then loads an older save has it again, and the others can still take the first.
 -   The opening scene of a new game can't be skipped: the game doesn't treat it as one that can.
 
-**Not tried:** a time of day after 11:00 (the save of the test is at the beginning of the game, which holds it back), Link himself waiting at a fire or sleeping while others are there (only the other way round), going to someone in a shrine or a Divine Beast, `HideAndSeek` and `Hunt` with people, two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a Molduga, the life bar of a Talus with more life than usual, being down while climbing, swimming or on a horse, a fairy while a friend is near, Master Mode, other enemies than Bokoblins and one Talus, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
+**Not tried:** a time of day after 11:00 (the save of the test is at the beginning of the game, which holds it back), Link himself waiting at a fire or sleeping while others are there (only the other way round), going to someone in a shrine or a Divine Beast, `HideAndSeek` and `Hunt` with people, two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a Molduga, being down while climbing, swimming or on a horse, a fairy while a friend is near, Master Mode, other enemies than Bokoblins and one Talus, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
 
 ## Names of releases
 
