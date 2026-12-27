@@ -1,0 +1,31 @@
+# The server and the network tests, on Windows and Linux. The mod isn't built here: that needs the ModdingSDK and devkitA64.
+name: tests
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -I build.py server
+      - run: python -I tests/run.py
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install ziglang==0.17.1
+      - run: |
+          export ZIG="$(python -c "import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), 'zig'))")"
+          python -I build.py linux
+          chmod +x build/linux/x86_64/tests/net_test
+          python -I tests/run.py build/linux/x86_64/tests
