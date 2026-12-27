@@ -37,7 +37,8 @@ def part(name):                                            # every part is a pro
         so_far = e.stdout or ''                            # bytes on Linux, text on Windows
         so_far = so_far if isinstance(so_far, str) else so_far.decode(errors='replace')
         return f'-- {name}\n{so_far}FAIL  not finished after 90 seconds\n', 1
-    return f'-- {name}\n{r.stdout}{r.stderr}', r.returncode
+    crashed = '' if r.returncode in (0, 1) else f'FAIL  ended with {r.returncode}\n'
+    return f'-- {name}\n{r.stdout}{r.stderr}{crashed}', r.returncode
 
 
 with ThreadPoolExecutor(len(PARTS)) as ex:

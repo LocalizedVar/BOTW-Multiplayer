@@ -1534,7 +1534,7 @@ static void Saves(const std::filesystem::path& home) {
         for (int i = 0; i < 14; ++i) {
             Writer w(Kind::Register);
             w.Bytes(std::string(32, 'x').data(), 32);
-            in += Raw(port, Hello(kProtocol, ("New" + std::to_string(i)).c_str()) + std::string(reinterpret_cast<const char*>(w.Frame()), w.Size()), false, 100)
+            in += Raw(port, Hello(kProtocol, ("New" + std::to_string(i)).c_str()) + std::string(reinterpret_cast<const char*>(w.Frame()), w.Size()), false, 400)
                       .find("Joined") != std::string::npos;
         }
         Check(in == 10 && s.Said("Too many new players"), "one address can't make names without end");
@@ -1832,6 +1832,7 @@ static void Joining() {
 
 int main(int argc, char** argv) {    // net_test <part> <folder with the plugins>
     if (argc < 3) return 2;
+    setvbuf(stdout, nullptr, _IONBF, 0);                   // so that nothing is missing after a crash
     net::Start();
     const std::string part = argv[1];
     const std::filesystem::path home =

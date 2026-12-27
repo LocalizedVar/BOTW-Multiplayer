@@ -25,7 +25,7 @@ SDK_COMMIT = '3d15ff4'                                     # raise it when the m
 
 SERVER = ['server/server.cpp', 'server/together.cpp', 'server/party.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
 TESTS = ['tests/net_test.cpp', 'client/client.cpp', 'client/network_pc.cpp', *SERVER]
-EXAMPLES = ['Welcome', 'HideAndSeek', 'Hunt']                       # only the first comes with the server
+EXAMPLES = ['Welcome', 'HideAndSeek', 'Hunt']               # only the first comes with the server
 FOR_TESTS = ['Commands']
 LINUX = {'x86_64': 'x86_64-linux-gnu.2.28', 'arm64': 'aarch64-linux-gnu.2.28'}     # runs with this glibc and later: Debian 10, Ubuntu 20.04, RHEL 8
 ZIG_VERSION = '0.17.1'

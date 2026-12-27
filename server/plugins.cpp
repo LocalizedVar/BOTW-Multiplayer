@@ -24,7 +24,8 @@ void Close(Library l) { FreeLibrary(l); }
 #else
 using Library = void*;
 bool IsLibrary(const std::filesystem::path& file) { return file.extension() == ".so"; }
-Library Open(const std::filesystem::path& file) { return dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL); }
+// NODELETE: some compilers clean up what a plugin holds only when the server ends. Its code has to be there still.
+Library Open(const std::filesystem::path& file) { return dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE); }
 std::string WhyNot() { const char* why = dlerror(); return std::string("Linux can't load it, ") + (why ? why : "and doesn't say why"); }
 void* Function(Library l, const char* name) { return dlsym(l, name); }
 void Close(Library l) { dlclose(l); }
