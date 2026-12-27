@@ -1416,6 +1416,7 @@ static void Saves(const std::filesystem::path& home) {
             Playing a(port, "Zelda", "", &store);
             Check(Until([&] { return a.client.Now() == State::NeedsPassword; }) && !a.client.Known(), "a new player is asked to choose a password");
             a.client.GivePassword("Triforce 1");
+            Check(a.client.Now() != State::NeedsPassword, "once");
             Check(Until([&] { return store.Look(&Store::ready); }) && store.Look(&Store::files).empty() && a.client.SavesOnServer(),
                   "and gets in, with nothing saved yet");
             store.Write("0/game_data.sav", big);
@@ -1428,6 +1429,8 @@ static void Saves(const std::filesystem::path& home) {
             Playing a(port, "ZELDA", "wrong", &store);
             Check(Until([&] { return a.client.Now() == State::NeedsPassword; }) && a.client.Known() && a.Shown("Wrong password") && !store.Look(&Store::ready),
                   "a wrong password doesn't get in, and is asked for again");
+            a.client.GivePassword("Triforce 2");
+            Check(Until([&] { return a.client.Now() == State::NeedsPassword; }), "as often as it takes");
             a.client.GivePassword("Triforce 1");
             Check(Until([&] { return store.Is("0/game_data.sav", big) && store.Is("option.sav", "sound") && store.Is("empty.sav", ""); }),
                   "the right one does, and gets the save back as it was");

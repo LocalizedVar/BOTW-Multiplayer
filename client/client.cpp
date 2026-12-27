@@ -16,6 +16,7 @@ void Client::GivePassword(const char* password) {
     Lock l(m_Busy);
     Copy(m_Password, password);
     m_HasPassword = password[0] != 0;
+    if (m_HasPassword && m_State == State::NeedsPassword) m_State = State::Connecting;     // at once, or the menu asks for it a second time
 }
 void Client::SetWhy(const char* text) { Lock l(m_Busy); Copy(m_Why, text); }
 void Client::Why(char (&out)[kMaxText + 1]) { Lock l(m_Busy); Copy(out, m_Why); }
@@ -148,7 +149,7 @@ void Client::GiveUp(const char* why) {
 
 void Client::Prepare() {
     SetWhy("");
-    m_Stop = m_Known = m_HaveSaves = m_Uploading = m_Told = false;
+    m_AskedFor = m_Stop = m_Known = m_HaveSaves = m_Uploading = m_Told = false;
     m_Mode = kUnknown;
     m_Number = 0;
     m_State = State::Connecting;
@@ -180,7 +181,8 @@ void Client::Run() {
             m_AddonSize = 0;
         }
         if (m_State == State::Refused) return;
-        if (m_State == State::NeedsPassword) {
+        if (m_AskedFor) {                                  // not the state: the password may be there already
+            m_AskedFor = false;
             while (!m_Stop && !m_HasPassword) network::Sleep(50);
             continue;
         }
@@ -333,7 +335,7 @@ bool Client::Answer(Reader& fields) {
     char password[sizeof(m_Password)];
     { Lock l(m_Busy); Copy(password, m_Password); }
     if (!password[0]) {
-        if (m_Mode == kUnknown) m_State = State::NeedsPassword;
+        if (m_Mode == kUnknown) { m_AskedFor = true; m_State = State::NeedsPassword; }
         else GiveUp(kChanged);                             // it asked for none before
         return false;
     }
@@ -381,6 +383,7 @@ bool Client::Take(Kind kind, Reader fields) {
                     SetWhy(text);
                     Show(text);
                     GivePassword("");
+                    m_AskedFor = true;
                     m_State = State::NeedsPassword;
                     return false;
                 case kLater:

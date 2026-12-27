@@ -1,4 +1,4 @@
-// Parts of the mod without a game: finds.hpp, and the saves of a session (session_saves.cpp), with the files in memory.
+// Parts of the mod without a game: finds.hpp, the join screen (join_menu.cpp), and the saves of a session (session_saves.cpp), with the files in memory.
 // Needs the ModdingSDK, for its names of things.
 #include <cstdio>
 #include <cstring>
@@ -37,6 +37,7 @@ void RedirectFiles(RedirectFunction redirect, CommitFunction commit) { g_Redirec
 }  // namespace base
 
 #include "mod/finds.hpp"
+#include "mod/join_menu.cpp"
 #include "mod/session_saves.cpp"
 
 static void Write(const char* name, const std::string& content) {          // as the game does
@@ -94,6 +95,47 @@ static void FindsInAGame() {                               // mod/finds.hpp
     Check(save == std::set<int>{3, 7, 8, 122} && told.size() == 1 && said.size() < 110, "with an older save they come again, without a word");
 }
 
+static void JoinScreen() {
+    using Wish = JoinMenu::Wish;
+    using mp::State;
+    JoinMenu menu;
+    menu.choice.address.Add("127.0.0.1");
+    menu.choice.port.Add("26190");
+    menu.choice.player.Add("Zelda");
+    menu.Open(false);
+    const char* why = "";
+    bool known = true;
+    const auto tick = [&](State s, const char* keys = "") {           // presses them one after the other: + a b >
+        Wish last = menu.Tick({}, s, false, false, known, why);
+        for (; *keys; ++keys) {
+            ui::Pad p{};
+            (*keys == '+' ? p.plus : *keys == 'a' ? p.a : *keys == 'b' ? p.b : p.right) = true;
+            last = menu.Tick(p, s, false, false, known, why);
+            if (keys[1]) menu.Tick({}, s, false, false, known, why);
+        }
+        return last;
+    };
+    Check(tick(State::Offline, "+") == Wish::Join && tick(State::Connecting) == Wish::None, "joining");
+    tick(State::NeedsPassword);
+    Check(tick(State::NeedsPassword, "+") == Wish::None, "no password is none");
+    Check(tick(State::NeedsPassword, "a+") == Wish::Password && ui::Eq(menu.Typed(), "q"), "the password is typed");
+    Check(tick(State::Connecting, "a+") == Wish::None, "and isn't asked for again while the server looks at it");
+    tick(State::NeedsPassword);
+    Check(tick(State::NeedsPassword, ">a+") == Wish::Password && ui::Eq(menu.Typed(), "w"), "after a wrong one it is");
+    why = "Full";
+    tick(State::Refused);
+    Check(tick(State::Refused, "+") == Wish::Join, "refused: back at the form");
+    Check(tick(State::Connecting, "b") == Wish::Cancel && tick(State::Offline, "+") == Wish::Join, "cancelled, too");
+    known = false;
+    tick(State::NeedsPassword);
+    Check(tick(State::NeedsPassword, "a+") == Wish::None && tick(State::NeedsPassword, ">a+") == Wish::None,
+          "a new password is typed twice, here not the same");
+    Check(tick(State::NeedsPassword, "a+") == Wish::None && tick(State::NeedsPassword, "a+") == Wish::Password, "and once more");
+    menu.choice.port.Clear().Add("70000");
+    menu.Open(false);
+    Check(tick(State::Offline, "+") == Wish::None, "a port that doesn't exist");
+}
+
 static void Folders() {                                    // of a session
     const auto start = [](int tries, bool arrives) {       // the game is started, and joins
         saves::g_Which = 0;
@@ -108,6 +150,7 @@ static void Folders() {                                    // of a session
 
 int main() {
     FindsInAGame();
+    JoinScreen();
     Folders();
     const auto mb = [](double n, char c) { return std::string(static_cast<size_t>(n * (1 << 20)), c); };
     saves::Start();

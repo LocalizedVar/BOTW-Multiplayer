@@ -167,6 +167,7 @@ private:
     Inbox m_In;
     int m_Connection = -1;
     std::atomic<bool> m_Stop{false}, m_Known{false}, m_HasPassword{false};
+    bool m_AskedFor = false;                               // the password, in the connection that has just ended
     std::atomic<State> m_State{State::Offline};
     std::atomic<uint32_t> m_Number{0}, m_RoundTrip{0}, m_Pongs{0}, m_Mode{kUnknown};
     uint32_t m_PingNumber = 0, m_PongNumber = 0;           // the last ones
