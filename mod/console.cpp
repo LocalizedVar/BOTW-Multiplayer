@@ -28,14 +28,10 @@ void Console::Load() {
     char text[512];
     size_t size = 0;
     if (!base::ReadWhole(kFile, text, sizeof(text), size)) return;
-    for (size_t i = 0; i < size; ++i) {                    // key=digit
-        Str<32> key;
-        for (; i < size && text[i] != '=' && text[i] != '\n'; ++i) if (text[i] > ' ') key.Ch(text[i]);
-        if (i + 1 >= size || text[i] != '=') continue;
-        const int v = text[i + 1] - '0';
-        for (int r = 0; r < kRows; ++r) if (Eq(key.s, kKeysInFile[r]) && v >= 0 && v <= Most(r)) Set(r, v);
-        while (i < size && text[i] != '\n') ++i;
-    }
+    mp::EachSetting(text, size, [](const char* key, const char* value) {
+        const int v = value[0] - '0';
+        for (int r = 0; r < kRows; ++r) if (Eq(key, kKeysInFile[r]) && v >= 0 && v <= Most(r)) Set(r, v);
+    });
     base::Log("console: skip cutscenes %d, instant text %d, text goes on %d", Get(0), Get(1), Get(2));
 }
 
@@ -93,8 +89,10 @@ void Console::Draw(Canvas& c, mp::Client& client, uint8_t rules) {
     const bool in = client.Now() == mp::State::Online;
     Panel(c, 90, 440, 680, 184);
     c.Text(f, 116, 454, 22, "The server's, in its server.cfg", Pal::kDim);
-    const struct { const char* name; bool on; } theirs[] = {{"Players can hurt each other", (rules & mp::kPvP) != 0},
-        {"Flurry rush and slow time near other players", !(rules & mp::kPvP) || (rules & mp::kPvPSlowTime)}, {"Items, enemies and boxes are shared", (rules & mp::kSharedWorld) != 0}};
+    const struct { const char* name; bool on;
+    } theirs[] = {{"Players can hurt each other", (rules & mp::kPvP) != 0},
+                  {"Flurry rush and slow time near other players", !(rules & mp::kPvP) || (rules & mp::kPvPSlowTime)},
+                  {"Items, enemies and boxes are shared", (rules & mp::kSharedWorld) != 0}};
     float y = 492;
     for (const auto& t : theirs) {
         c.TextFit(f, 134, y, 25, 500, t.name, in ? Pal::kText : Pal::kOff);
@@ -110,10 +108,13 @@ void Console::Draw(Canvas& c, mp::Client& client, uint8_t rules) {
     static mp::Other s_Others[mp::kMostOthers];
     const unsigned n = in ? client.Others(s_Others, mp::kMostOthers) : 0;
     y = 186;
-    for (unsigned i = 0; i < n && i < 11; ++i, y += 38) {
+    constexpr unsigned kLines = 11;
+    const unsigned listed = n > kLines ? kLines - 1 : n;
+    for (unsigned i = 0; i < listed; ++i, y += 38) {
         c.Text(f, 836, y, 26, s_Others[i].player, Pal::kText);
         if (s_Others[i].placed) c.TextFit(f, 1166, y + 3, 20, 170, s_Others[i].place.map, Pal::kDim, Align::Right);
     }
+    if (n > listed) c.Text(f, 836, y, 24, Str<32>().Add("and ").Num(n - listed).Add(" more").s, Pal::kDim);
     if (in && !n) c.Text(f, 836, y, 24, "Nobody else yet", Pal::kOff);
     const H h[] = {{Icon::A, "Change"}, {Icon::B, "Close"}};
     Footer(c, h, 2);

@@ -3,11 +3,6 @@
 namespace mp {
 namespace {
 
-template <size_t N> void Copy(char (&to)[N], const char* from) {
-    size_t i = 0;
-    for (; from[i] && i + 1 < N; ++i) to[i] = from[i];
-    to[i] = 0;
-}
 bool Equal(const Place& a, const Place& b) {
     for (size_t i = 0; i < sizeof(a.map); ++i) { if (a.map[i] != b.map[i]) return false; if (!a.map[i]) break; }
     return a.x == b.x && a.y == b.y && a.z == b.z && a.turn == b.turn && a.motion == b.motion;
@@ -40,9 +35,10 @@ void Client::Wears(const Look& look) {
 void Client::Opened(const char* chest, const char* item) {
     if (!GoodChest(chest)) return;
     Lock l(m_Busy);
-    if (m_ChestCount == 64) return;
-    Copy(m_Chests[m_ChestCount].chest, chest);
-    Copy(m_Chests[m_ChestCount++].item, GoodItem(item) ? item : "");
+    Chest c;
+    Copy(c.chest, chest);
+    Copy(c.item, GoodItem(item) ? item : "");
+    m_Chests.Add(c);
 }
 
 unsigned Client::Others(Other* out, unsigned most) {
@@ -67,16 +63,22 @@ bool Client::Later(Writer& m) {
     return true;
 }
 
-void Client::Gone(const char* thing) {
-    if (!GoodThing(thing)) return;
+bool Client::Gone(const char* thing) {
+    if (!GoodThing(thing)) return true;
+    Name n;
+    Copy(n.text, thing);
     Lock l(m_Busy);
-    if (m_GoneCount < 256) Copy(m_GoneThings[m_GoneCount++], thing);
+    return m_Gone.Add(n);
+}
+void Client::Taken(uint32_t number) {
+    Lock l(m_Busy);
+    for (const auto& t : m_Taken) if (t.number == number) return;
+    m_Taken[m_NextTaken++ % 256] = {number, false};
 }
 bool Client::Claim(const char* chest) { Writer m(Kind::Claim); return GoodChest(chest) && Later(m.Text(chest)); }
 bool Client::Hit(uint32_t mob, uint16_t lost) { Writer m(Kind::Hit); return mob && Later(m.U32(mob).U16(lost)); }
 bool Client::Strike(uint32_t whom, uint16_t quarters, bool down) { Writer m(Kind::Strike); return Later(m.U32(whom).U16(quarters).U8(down)); }
 bool Client::Drop(uint32_t ours, const Thing& thing) { Writer m(Kind::Drop); return GoodLoose(thing.name) && Later(m.U32(ours).One(thing)); }
-bool Client::Taken(uint32_t number) { Writer m(Kind::Taken); return Later(m.U32(number)); }
 bool Client::Mobs(const Mob* mobs, unsigned count) {
     if (!count || count > kMaxMobs) return false;
     Writer m(Kind::Mobs);
@@ -105,6 +107,8 @@ void Client::Wait(unsigned ms) {
     while (!m_Stop && network::Milliseconds() < until) network::Sleep(ms < 50 ? ms : 50);
 }
 
+void Client::Fail(const char* why) { SetWhy(why); Say(why); m_State = State::Refused; }
+
 void Client::Prepare() {
     SetWhy("");
     m_Stop = m_Known = m_HaveSaves = m_Uploading = false;
@@ -116,13 +120,13 @@ void Client::Prepare() {
 bool Client::Send(Writer& m) { return m.Ok() && network::Send(m_Connection, m.Frame(), m.Size()); }
 
 void Client::Run() {
-    if (!network::Start()) { SetWhy("There is no network"); Say("no network"); m_State = State::Refused; return; }
+    if (!network::Start()) { Fail("There is no network"); return; }
     unsigned retry = setup.firstRetryMs;
     bool told = false;                                     // one line for a server that is away, not one per try
     while (!m_Stop) {
         m_State = State::Connecting;
         m_Number = 0;                                      // else a failed try would look like one more lost connection
-        m_Connection = network::Open(setup.address, setup.port);
+        m_Connection = network::Open(setup.address, setup.port, m_Stop);
         if (m_Connection < 0) {
             if (!told) Say("the server can't be reached, trying again");
             told = true;
@@ -152,7 +156,7 @@ void Client::Run() {
 
 void Client::Talk(int connection) {
     m_In.Clear();
-    m_LoggedIn = m_Taking = false;
+    m_LoggedIn = m_Taking = m_WorldKnown = false;
     m_File[0] = 0;
     m_FileSize = m_FileAt = 0;
     m_Files = 0;
@@ -200,7 +204,7 @@ bool Client::Work(uint64_t now) {
         if (any) m_PlaceAt = now;
         if ((dressed && !Send(look)) || (any && !Send(here))) return false;
     }
-    if (!SendChests() || !SendGone()) return false;
+    if (!SendChests() || !SendGone() || !SendTaken()) return false;
     size_t addons;
     { Lock l(m_Busy); addons = m_AddonSize; }
     if (addons) {                                          // only this thread takes away, others only add at the end
@@ -212,36 +216,53 @@ bool Client::Work(uint64_t now) {
     return m_Mode != kTheirs || !m_HaveSaves || m_Uploading || now < m_SaveAt || !setup.saves->Changed() || SendSaves();
 }
 
+// What couldn't be sent stays for the next connection. Only this thread takes something away.
 bool Client::SendChests() {
     for (;;) {
         Writer m(Kind::Opened);
         {
             Lock l(m_Busy);
-            if (!m_ChestCount) return true;
-            m.Text(m_Chests[0].chest).Text(m_Chests[0].item);
+            const Chest* c = m_Chests.First();
+            if (!c) return true;
+            m.Text(c->chest).Text(c->item);
         }
-        if (!Send(m)) return false;                        // it stays in the list for the next connection
-        Lock l(m_Busy);                                    // only this thread takes away, others only add at the end
-        --m_ChestCount;
-        for (unsigned i = 0; i < m_ChestCount; ++i) m_Chests[i] = m_Chests[i + 1];
+        if (!Send(m)) return false;
+        Lock l(m_Busy);
+        m_Chests.Drop();
     }
 }
 
-bool Client::SendGone() {                                  // as SendChests()
+bool Client::SendGone() {
     for (;;) {
         Writer m(Kind::Gone);
         {
             Lock l(m_Busy);
-            if (!m_GoneCount) return true;
-            m.Text(m_GoneThings[0]);
+            const Name* n = m_Gone.First();
+            if (!n) return true;
+            m.Text(n->text);
         }
         if (!Send(m)) return false;
         Lock l(m_Busy);
-        --m_GoneCount;
-        for (unsigned i = 0; i < m_GoneCount; ++i) Copy(m_GoneThings[i], m_GoneThings[i + 1]);
+        m_Gone.Drop();
     }
 }
 
+bool Client::SendTaken() {
+    if (!m_WorldKnown) return true;                        // the same number could be something else there
+    for (;;) {
+        uint32_t number = 0;
+        {
+            Lock l(m_Busy);
+            for (auto& t : m_Taken) if (t.number && !t.sent && !number) { number = t.number; t.sent = true; }
+        }
+        if (!number) return true;
+        Writer m(Kind::Taken);
+        if (!Send(m.U32(number))) return false;
+    }
+}
+
+// All files in one go: what else there is to say, places and pings, waits until the last byte is with the system. The server's answer comes later,
+// as SaveKept or SaveNotKept, and until then no other save is begun.
 bool Client::SendSaves() {
     m_Uploading = true;
     uint32_t files = 0;
@@ -414,7 +435,16 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     char name[kMaxChest];
     if (kind == Kind::Rules) {
         const uint8_t rules = fields.U8();
-        if (fields.Ok()) to.Rules(rules);
+        const uint32_t world = fields.U32();
+        if (!fields.Ok()) return true;
+        const bool same = world == m_World;
+        m_World = world;
+        m_WorldKnown = true;
+        {
+            Lock l(m_Busy);
+            for (auto& t : m_Taken) t = {same ? t.number : 0, false};
+        }
+        to.Rules(rules, same);
     } else if (kind == Kind::Claim) {
         const bool good = fields.Name(name), ours = fields.U8() != 0;
         if (good && fields.Ok() && GoodChest(name)) to.Claimed(name, ours);
@@ -440,10 +470,20 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     } else if (kind == Kind::Drop) {
         const uint32_t number = fields.U32(), who = fields.U32(), theirs = fields.U32();
         Thing t{};
-        if (fields.One(t) && number) to.Dropped(number, who, theirs, t);
+        if (!fields.One(t) || !number) return true;
+        {
+            Lock l(m_Busy);
+            for (const auto& mine : m_Taken) if (mine.number == number) return true;       // we have it: the server only doesn't know yet
+        }
+        to.Dropped(number, who, theirs, t);
     } else {
         const uint32_t number = fields.U32(), who = fields.U32();
-        if (fields.Ok()) to.Taken(number, who);
+        if (!fields.Ok()) return true;
+        {
+            Lock l(m_Busy);
+            for (auto& t : m_Taken) if (t.number == number) t = {};
+        }
+        to.Taken(number, who);
     }
     return true;
 }

@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ.get('BOTW_MODDING_SDK', os.path.join(HERE, '..', 'BOTW-ModdingSDK'))
+SDK_COMMIT = '2142845'                                     # raise it when the mod uses something newer
 
 
 SERVER = ['server/server.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
@@ -34,7 +35,7 @@ def visual_c(sources, exe, more=''):
     with tempfile.TemporaryDirectory() as tmp:
         bat = os.path.join(tmp, 'build.bat')
         with open(bat, 'w') as f:
-            f.write(f'@call "{vc[-1]}" >nul 2>nul\n@cl /nologo /std:c++20 /utf-8 /EHsc /O2 /W4 /WX /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX '
+            f.write(f'@call "{vc[-1]}" >nul 2>nul\n@cl /nologo /std:c++20 /utf-8 /EHsc /O2 /W4 /WX /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX /I "{HERE}" '
                     + ' '.join(f'"{os.path.join(HERE, s)}"' for s in sources) + f' /Fe:"{exe}" /Fo:"{tmp}\\\\" {more} ws2_32.lib bcrypt.lib\n')
         r = subprocess.run(['cmd', '/c', bat], capture_output=True, text=True, cwd=tmp)
     if r.returncode:
@@ -62,7 +63,8 @@ def zig():
 
 def linux_c(machine, sources, out, *more):
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    r = subprocess.run([*zig(), 'c++', '-target', LINUX[machine], '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-fvisibility=hidden', '-s', '-pthread',
+    r = subprocess.run([*zig(), 'c++', '-target', LINUX[machine], '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-I', HERE,
+                        '-fvisibility=hidden', '-s', '-pthread',
                         *(os.path.join(HERE, s) for s in sources), '-o', out, '-ldl', *more], capture_output=True, text=True)
     if r.returncode:
         print(r.stdout + r.stderr)
@@ -75,8 +77,9 @@ def linux():
         for machine in LINUX:
             at = os.path.join(HERE, 'build', 'linux', machine)
             jobs += [ex.submit(linux_c, machine, ['server/main.cpp', *SERVER], os.path.join(at, 'BOTW-Multiplayer-Server')),
-                     ex.submit(linux_c, machine, TESTS, os.path.join(at, 'tests', 'net_test'), '-Wno-missing-designated-field-initializers', '-Wno-unused-private-field'),
-                     ex.submit(linux_c, machine, ['server/plugins_src/Welcome/Welcome.cpp'], os.path.join(at, 'tests', 'plugins', 'Welcome.so'), '-shared', '-fPIC')]
+                     ex.submit(linux_c, machine, TESTS, os.path.join(at, 'tests', 'net_test'), '-Wno-missing-designated-field-initializers'),
+                     ex.submit(linux_c, machine, ['server/plugins_src/Welcome/Welcome.cpp'],
+                               os.path.join(at, 'tests', 'plugins', 'Welcome.so'), '-shared', '-fPIC')]
     if not all(j.result() for j in jobs):
         return False
     for machine in LINUX:
@@ -92,17 +95,25 @@ def package(machine):                                      # the marks "may be r
                                    ('botw-server.service', os.path.join(HERE, 'server', 'linux', 'botw-server.service'), 0o644)]:
             with open(source, 'rb') as f:
                 data = f.read()
-            if name.endswith('.service'):
-                data = data.replace(b'\r\n', b'\n')
             info = tarfile.TarInfo('botw-server/' + name)
             info.size, info.mode, info.mtime = len(data), mode, int(os.path.getmtime(source))
             tar.addfile(info, io.BytesIO(data))
 
 
+def sdk_is_there():                                        # and not older than what the mod is written for
+    if not os.path.isdir(SDK):
+        sys.exit(f'no ModdingSDK in {os.path.abspath(SDK)}')
+    r = subprocess.run(['git', '-C', SDK, 'merge-base', '--is-ancestor', SDK_COMMIT, 'HEAD'], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f'the ModdingSDK is too old: this needs commit {SDK_COMMIT} or a later one. {r.stderr.strip()}')
+
+
 def mod(folder='mod', defines=()):
+    sdk_is_there()
     sys.path.insert(0, os.path.join(SDK, 'build_tools'))
     import sdk
-    return sdk.build(os.path.join(HERE, 'build', folder), 'Multiplayer', [os.path.join(HERE, 'mod'), os.path.join(HERE, 'client')], [HERE], defines)
+    return sdk.build(os.path.join(HERE, 'build', folder), 'Multiplayer', [os.path.join(HERE, 'mod'), os.path.join(HERE, 'client')], [HERE], defines,
+                     versions=sdk.VERSIONS)
 
 
 def dev():

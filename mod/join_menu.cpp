@@ -3,16 +3,6 @@
 using namespace ui;
 
 namespace {
-bool GoodAddress(const char* s) {                          // four numbers with dots
-    int parts = 0;
-    for (;;) {
-        unsigned v = 0, n = 0;
-        for (; *s >= '0' && *s <= '9' && n < 4; ++s, ++n) v = v * 10 + static_cast<unsigned>(*s - '0');
-        if (!n || v > 255) return false;
-        if (++parts == 4) return !*s;
-        if (*s++ != '.') return false;
-    }
-}
 void DropSpaces(Str<64>& t) {                              // they can't be seen, and Y types one
     const Str<64> all = t;
     t.Clear();
@@ -51,7 +41,7 @@ JoinMenu::Wish JoinMenu::Form(const Pad& p, bool busy) {
     m_Why.Clear();
     DropSpaces(choice.address);
     DropSpaces(choice.port);
-    if (!GoodAddress(choice.address.s)) {
+    if (uint8_t ip[4]; !mp::ReadAddress(choice.address.s, ip)) {
         m_Why.Clear().Add("\"").Add(choice.address.s).Add("\" is no IP address. It is four numbers up to 255 with dots, such as 192.168.0.10");
         Note("Please correct the address", true);
         return Wish::None;

@@ -9,6 +9,6 @@ enum Skip : uint8_t { kSkipNone, kSkipUsual, kSkipAll };   // kSkipAll: also the
 inline std::atomic<uint8_t> g_Skip{kSkipNone};
 inline std::atomic<bool> g_InstantText{false}, g_TextGoesOn{false};
 
-void Start();                                              // in ModMain()
+void Start();
 
 }  // namespace comfort

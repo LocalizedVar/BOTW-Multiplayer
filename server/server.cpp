@@ -19,7 +19,7 @@ constexpr uint64_t kClaimMs = 30000;                       // to open a chest on
 constexpr size_t kMostGone = 8000;                         // things of the map: half a megabyte for a player who joins
 constexpr uint64_t kGoneMs = 168 * 60000;                  // between two blood moons, when the game puts them back
 constexpr uint64_t kMobMs = 1500, kHitMs = 6000;           // without a word an enemy is free; who has hit it keeps it that long
-constexpr size_t kMostMobs = 4000, kMostLoose = 300;
+constexpr size_t kMostMobs = 4000;
 constexpr uint64_t kLooseMs = 20 * 60000;
 constexpr uint64_t kStrikeMs = 150;                        // between two blows for the same player
 constexpr int kMostStruck = 16;                            // at once: as many as the mod shows
@@ -38,12 +38,6 @@ uint64_t Now() {
 bool InSight(const Place& a, const Place& b) {
     const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
     return strcmp(a.map, b.map) == 0 && x * x + y * y + z * z < kInSight * kInSight;
-}
-
-uint32_t NumberOf(const char* thing) {                     // the one at the end of its name; the name is checked before
-    uint64_t n = 0;
-    for (const char* p = thing; *p; ++p) n = *p >= '0' && *p <= '9' && n <= UINT32_MAX ? n * 10 + static_cast<uint64_t>(*p - '0') : *p >= '0' && *p <= '9' ? n : 0;
-    return n <= UINT32_MAX ? static_cast<uint32_t>(n) : 0;
 }
 
 bool SameName(const std::string& a, const std::string& b) {
@@ -79,7 +73,9 @@ struct Server::Peer {
     ~Peer() { sockets::Close(socket); }
 };
 
-Server::Server(ServerSetup setup) : m_Setup(std::move(setup)), m_Accounts(m_Setup.players), m_Listener(static_cast<uintptr_t>(sockets::kNone)) { sockets::Begin(); }
+Server::Server(ServerSetup setup) : m_Setup(std::move(setup)), m_Accounts(m_Setup.players), m_Listener(static_cast<uintptr_t>(sockets::kNone)) {
+    sockets::Begin();
+}
 
 Server::~Server() {
     m_Peers.clear();
@@ -272,7 +268,8 @@ bool Server::TakeHello(Peer& p, Kind kind, Reader& fields) {
     const uint16_t protocol = fields.U16();                // these three never change place, so that this answer always works
     if (!fields.Ok()) return false;
     if (protocol != kProtocol)
-        return Refuse(p, protocol < kProtocol ? "Your mod is older than this server. Please update it." : "This server is older than your mod. It has to be updated.");
+        return Refuse(
+            p, protocol < kProtocol ? "Your mod is older than this server. Please update it." : "This server is older than your mod. It has to be updated.");
     char project[kMaxText + 1], player[kMaxText + 1];
     fields.Text(project);
     fields.Text(player);
@@ -342,7 +339,7 @@ bool Server::LetIn(Peer& p) {
     welcome.U32(p.number).U8(m_Setup.allowClientSaves).Text(m_Setup.name.c_str()).Text(("Joined " + m_Setup.name + " as " + p.player).c_str());
     Send(p, welcome);
     Writer rules(Kind::Rules);
-    rules.U8(static_cast<uint8_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0)));
+    rules.U8(static_cast<uint8_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0))).U32(m_World);
     Send(p, rules);
     if (!m_Setup.allowClientSaves) { p.toSend = m_Accounts.Load(p.player); p.sending = true; }
     Writer joined(Kind::Joined);
@@ -391,7 +388,11 @@ void Server::ReadChests() {
     while (std::getline(in, line)) {
         std::istringstream words(line);
         if (!(words >> name)) continue;
-        if (!(words >> item >> who) || !GoodChest(name.c_str()) || !known::Chest(NumberOf(name.c_str())) || !(item == "-" || known::Item(item.c_str())) || !GoodName(who.c_str())) { ++bad; continue; }
+        if (!(words >> item >> who) || !GoodChest(name.c_str()) || !known::Chest(NumberAtEnd(name.c_str())) || !(item == "-" || known::Item(item.c_str())) ||
+            !GoodName(who.c_str())) {
+            ++bad;
+            continue;
+        }
         m_Chests.try_emplace(name, item == "-" ? "" : item, who);
     }
     in.clear();
@@ -416,7 +417,7 @@ void Server::SendChest(Peer& p, const std::string& name) {
 bool Server::TakeChest(Peer& p, Reader& fields) {
     char name[kMaxChest], item[kMaxThing];
     if (!fields.Name(name) || !fields.Name(item) || !fields.Done() || !GoodChest(name) || !GoodItem(item)) return false;
-    if (!known::Chest(NumberOf(name))) { m_Setup.say(p.player + " names a chest that the game doesn't have: " + name); return true; }
+    if (!known::Chest(NumberAtEnd(name))) { m_Setup.say(p.player + " names a chest that the game doesn't have: " + name); return true; }
     if (!known::Item(item)) {                              // would go into the others' saves
         if (item[0]) m_Setup.say(p.player + " names something that is in no chest: " + item);
         item[0] = 0;
@@ -469,6 +470,11 @@ void Server::SendNear(const Peer& p, Writer& message) {
         if (o && o->number && !o->leaving && o.get() != &p && o->placed && p.placed && InSight(o->place, p.place)) Send(*o, message);
 }
 
+// An enemy is moved by one player's game, its owner's. Whoever tells of one that has no owner gets it. It changes hands
+//   - when its owner hasn't told of it for kMobMs: they are away, or it sleeps there;
+//   - when someone hits it (TakeHit): it turns to them;
+//   - when someone asks for it (`mine`), because they are clearly nearer or have just hit it: but not within kHitMs after another one's hit.
+// What others say of it is left out; only the owner's word goes to those who can see it.
 bool Server::TakeMobs(Peer& p, Reader& fields) {
     const uint8_t n = fields.U8();
     if (n > kMaxMobs) return false;
@@ -531,7 +537,7 @@ bool Server::TakeDrop(Peer& p, Reader& fields) {
     if (!fields.One(t) || !fields.Done()) return false;
     if (!m_Setup.sharedWorld) return true;
     for (const auto& [number, l] : m_Loose) if (l.who == p.number && l.theirs == theirs) return true;      // told twice
-    if (m_Loose.size() >= kMostLoose) {                    // the oldest one of whoever has dropped most makes room
+    if (m_Loose.size() >= kMaxLoose) {                    // the oldest one of whoever has dropped most makes room
         std::map<uint32_t, size_t> count;
         for (const auto& [number, l] : m_Loose) ++count[l.who];
         const uint32_t most = std::max_element(count.begin(), count.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
@@ -604,6 +610,8 @@ void Server::MoreOfTheSave(Peer& p) {
     }
 }
 
+// A save comes as SaveFile (name and size), then its content in as many SaveData as it takes, and so on for each file; SaveEnd says how many there were.
+// Nothing is kept before that. `whole`: the last file is as long as it was said to be.
 bool Server::TakeSave(Peer& p, Kind kind, Reader& fields) {
     if (m_Setup.allowClientSaves) return false;
     const bool whole = p.file.empty() || p.arriving[p.file].size() == p.fileSize;
@@ -611,7 +619,8 @@ bool Server::TakeSave(Peer& p, Kind kind, Reader& fields) {
         char name[kMaxText + 1];
         fields.Text(name);
         const uint32_t size = fields.U32();
-        if (!fields.Done() || !whole || !GoodSaveName(name) || size > kMaxSaveFile || p.arriving.contains(name) || p.arriving.size() >= kMaxSaveFiles || p.arrived + size > kMostSaved)
+        if (!fields.Done() || !whole || !GoodSaveName(name) || size > kMaxSaveFile || p.arriving.contains(name) || p.arriving.size() >= kMaxSaveFiles ||
+            p.arrived + size > kMostSaved)
             return false;
         p.arrived += size;
         p.file = name;

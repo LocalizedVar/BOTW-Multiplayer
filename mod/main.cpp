@@ -1,5 +1,13 @@
-// BOTW Multiplayer, the mod: joins a server before the title screen, then shows the other players in the world.
-// Everyone keeps their own progress; what lies around, enemies and chests are shared: shared_world.hpp, shared_chests.hpp. How it is told apart whose save is used: session_saves.hpp.
+// BOTW Multiplayer, the mod. Here: joining a server before the title screen, messages, and what is drawn.
+//
+//   join_menu       the screen before the title
+//   session_saves   whose save the game uses: the player's own, or the one the server keeps
+//   players         the others, as Link
+//   shared_world    what is taken, broken or killed is gone for all; with enemies, loose (things that lie around) and news (what waits for the game)
+//   shared_chests   chests others have opened
+//   fights          players against each other
+//   console         D-Pad down and A: settings, and who is here
+//   comfort         what those settings do: skipping cutscenes, faster text
 #include "base/files.hpp"
 #include "base/hook.hpp"
 #include "base/log.hpp"
@@ -42,17 +50,13 @@ void ReadChoice() {
     auto& c = g_Menu.choice;
     c.address.Add("127.0.0.1"); c.port.Num(mp::kDefaultPort); c.player.Add("Link");
     if (!base::ReadWhole(kFile, text, sizeof(text), size)) return;
-    for (size_t i = 0; i < size;) {
-        ui::Str<64> key, value;
-        for (; i < size && text[i] != '=' && text[i] != '\n'; ++i) if (text[i] > ' ') key.Ch(text[i]);
-        if (i < size && text[i] == '=') for (++i; i < size && text[i] != '\n'; ++i) if (text[i] != '\r') value.Ch(text[i]);
-        ++i;
-        if (ui::Eq(key.s, "server")) c.address = value;
-        else if (ui::Eq(key.s, "port")) c.port = value;
-        else if (ui::Eq(key.s, "player")) c.player = value;
-        else if (ui::Eq(key.s, "password")) g_Password = value;            // only if the player has put it there
-        else if (ui::Eq(key.s, "join")) g_AtOnce = ui::Eq(value.s, "always");
-    }
+    mp::EachSetting(text, size, [&](const char* key, const char* value) {
+        if (ui::Eq(key, "server")) c.address.Clear().Add(value);
+        else if (ui::Eq(key, "port")) c.port.Clear().Add(value);
+        else if (ui::Eq(key, "player")) c.player.Clear().Add(value);
+        else if (ui::Eq(key, "password")) g_Password.Clear().Add(value);  // only if the player has put it there
+        else if (ui::Eq(key, "join")) g_AtOnce = ui::Eq(value, "always");
+    });
 }
 
 void WriteChoice() {
@@ -103,20 +107,19 @@ void ClientThread(void*) {
     }
 }
 
-template <size_t N> void Copy(char (&to)[N], const char* from) { size_t i = 0; for (; from[i] && i + 1 < N; ++i) to[i] = from[i]; to[i] = 0; }
-
 void Join() {
     static bool s_Thread = false;
     if (!s_Thread) s_Thread = base::StartThread(ClientThread, nullptr, "Multiplayer");
     auto& c = g_Menu.choice;
     unsigned port = 0;
     for (const char* p = c.port.s; *p; ++p) port = port * 10 + static_cast<unsigned>(*p - '0');
-    Copy(g_Client.setup.address, c.address.s);
-    Copy(g_Client.setup.player, c.player.s);
+    mp::Copy(g_Client.setup.address, c.address.s);
+    mp::Copy(g_Client.setup.player, c.player.s);
     g_Client.setup.port = static_cast<uint16_t>(port);
     g_Client.Prepare();
     g_Client.GivePassword(g_Password.s);
     WriteChoice();
+    if (!s_Thread) { g_Client.Fail("This couldn't be started. Please restart the game."); return; }
     base::Log("joining %s, port %u, as %s", c.address.s, port, c.player.s);
     g_Running = true;
     g_Go = true;
@@ -146,6 +149,21 @@ void Menu() {
     g_Menu.Draw(g_Canvas);
 }
 
+// With the saves on the server: a player shouldn't end the game before it has the last one.
+void WatchSaves() {
+    static uint64_t s_Since = 0;
+    static bool s_Told = false;
+    if (!saves::Unsent()) {
+        if (s_Told) Show("Your save is on the server now");
+        s_Told = false;
+        s_Since = 0;
+    } else if (!s_Since) s_Since = base::Ticks();
+    else if (!s_Told && base::Ticks() - s_Since > 20 * base::kTicksPerSecond) {
+        s_Told = true;
+        Show("Your last save hasn't reached the server yet. It is sent as soon as possible");
+    }
+}
+
 void OnFrame(base::screen::Size) {
     static unsigned s_Waited = 0;
     if (!ui::LoadFont()) {                                 // without letters there is no menu: play alone rather than not at all
@@ -157,6 +175,7 @@ void OnFrame(base::screen::Size) {
     if (g_Closed) {
         if (!g_Console.IsOpen()) players::DrawNames(g_Canvas);
         g_Console.Tick(g_Canvas, g_Client, shared_world::Rules());
+        WatchSaves();
         DrawLines(g_Canvas);
     }
     base::screen::Draw(g_Canvas.Data(), g_Canvas.Count());
@@ -165,7 +184,7 @@ void OnFrame(base::screen::Size) {
 }  // namespace
 
 void ModMain() {
-    Copy(g_Client.setup.project, "Multiplayer " MOD_VERSION);
+    mp::Copy(g_Client.setup.project, "Multiplayer " MOD_VERSION);
     g_Client.setup.say = [](const char* line) { base::Log("%s", line); };
     g_Client.setup.show = Show;
     g_Client.setup.saves = saves::Store();

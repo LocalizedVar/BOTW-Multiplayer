@@ -17,22 +17,27 @@ std::atomic<uint32_t> g_Whose{kUndecided};
 std::atomic<bool> g_Filled{false}, g_Unsent{false}, g_Uploading{false};
 char g_Which = '1';                                        // two folders by turns: the last session's stays until the next but one
 
-struct Names {
+struct Names {                                             // in the order they were added, each once
     Name all[kNames];
     unsigned count = 0;
     bool Add(const char* n) {
-        for (unsigned i = 0; i < count; ++i) if (ui::Eq(all[i].s, n)) return true;
+        for (unsigned i = 0; i < count; ++i) if (ui::Eq(all[i].s, n)) { Take(i); break; }
         if (count == kNames) return false;
         all[count++].Clear().Add(n);
         return true;
     }
+    void Take(unsigned at) { for (--count; at < count; ++at) all[at] = all[at + 1]; }
 };
-std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;
-Names g_Written;                                           // by the game, and not in g_Copy yet
+std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for these two
+Names g_Written;                                           // by the game, the newest last: the server doesn't have them, and they aren't in g_Copy
+unsigned g_Writes = 0;                                     // counts them
+std::atomic<bool> g_Writing{false};                        // the game is in the middle of a save
 
-// What goes to the server is a copy in memory, so that the game can write its files again meanwhile.
+// What goes to the server is a copy in memory, so that the game can write its files again meanwhile. Whoever has set g_Uploading may touch it: the
+// client's thread for as long as it sends, the game's saving thread in Commit().
 struct { Name name; size_t at, size; } g_Copy[kNames];
-unsigned g_Copies = 0, g_Next = 0;
+unsigned g_Copies = 0, g_Next = 0;                         // the newest file is the first
+Names g_Left;                                              // there was no room for these: older than all in the copy
 alignas(16) uint8_t g_Memory[kRoom];
 
 ui::Str<128> PathOf(const char* name) { ui::Str<128> p; p.Add(kFolder).Ch('/').Ch(g_Which).Ch('/').Add(name); return p; }
@@ -47,6 +52,8 @@ bool Redirect(const char* path, base::FileUse use, char (&other)[128]) {
     const char* name = path + 6;
     if ((use == base::FileUse::Write || use == base::FileUse::Create) && mp::GoodSaveName(name)) {
         mp::Lock l(g_Busy);
+        g_Writing = true;
+        ++g_Writes;
         if (!g_Written.Add(name)) base::Log("saves: too many files, %s stays here", name);
     }
     const auto p = PathOf(name);
@@ -55,31 +62,58 @@ bool Redirect(const char* path, base::FileUse use, char (&other)[128]) {
     return true;
 }
 
+// Fills the copy with what was written, the newest first. What finds no room waits in g_Left for the next time.
+void Pack() {
+    static Names s_All;
+    unsigned writes;
+    {
+        mp::Lock l(g_Busy);
+        s_All = g_Left;
+        for (unsigned i = g_Copies; i-- > 0;) s_All.Add(g_Copy[i].name.s);
+        for (unsigned i = 0; i < g_Written.count; ++i)
+            if (!s_All.Add(g_Written.all[i].s)) base::Log("saves: too many files, %s stays here", g_Written.all[i].s);
+        g_Written.count = 0;
+        writes = g_Writes;
+    }
+    size_t used = 0;
+    g_Copies = 0;
+    for (unsigned i = s_All.count; i-- > 0;) {
+        size_t n = 0;
+        const size_t room = kRoom - used;
+        const char* name = s_All.all[i].s;
+        const bool read = base::ReadWhole(PathOf(name).s, g_Memory + used, room, n);
+        if (read && n == room && used) continue;                          // there may be more of it
+        if (read && n < room) {
+            g_Copy[g_Copies].name = s_All.all[i];
+            g_Copy[g_Copies].at = used;
+            g_Copy[g_Copies++].size = n;
+            used += n;
+        } else base::Log("saves: %s can't be %s", name, read ? "sent, it is too big" : "read again");
+        s_All.Take(i);
+    }
+    mp::Lock l(g_Busy);
+    if (writes != g_Writes) {                              // the game has begun to write meanwhile: these may be halves
+        for (unsigned i = g_Copies; i-- > 0;) s_All.Add(g_Copy[i].name.s);
+        g_Copies = 0;
+    }
+    g_Left = s_All;
+    base::Log("saves: %u files, %u bytes for the server%s", g_Copies, static_cast<unsigned>(used),
+              g_Left.count ? "; there was no room for all, the rest follows" : "");
+}
+
+void CheckUnsent() { mp::Lock l(g_Busy); g_Unsent = g_Written.count != 0 || g_Left.count != 0; }
+
 // The game's saving thread, once all files of a save are written.
 bool Commit() {
     if (g_Whose != kServer) return false;
-    for (int i = 0; i < 500 && g_Uploading; ++i) base::Sleep(20);
-    if (g_Uploading) { base::Log("saves: the last one is still on its way, this one goes with the next"); return true; }
-    static Names s_All;                                    // and what couldn't be sent before
-    s_All.count = 0;
-    for (unsigned i = 0; i < g_Copies; ++i) s_All.Add(g_Copy[i].name.s);
-    { mp::Lock l(g_Busy); for (unsigned i = 0; i < g_Written.count; ++i) s_All.Add(g_Written.all[i].s); g_Written.count = 0; }
-    g_Unsent = false;                                      // the client keeps its hands off g_Copy
-    size_t used = 0;
-    g_Copies = 0;
-    for (unsigned i = 0; i < s_All.count; ++i) {
-        size_t n = 0;
-        if (!base::ReadWhole(PathOf(s_All.all[i].s).s, g_Memory + used, kRoom - used, n) || n == kRoom - used) {
-            base::Log("saves: %s can't be read again", s_All.all[i].s);
-            continue;
-        }
-        g_Copy[g_Copies].name = s_All.all[i];
-        g_Copy[g_Copies].at = used;
-        g_Copy[g_Copies++].size = n;
-        used += n;
-    }
-    base::Log("saves: %u files, %u bytes for the server", g_Copies, static_cast<unsigned>(used));
-    g_Unsent = g_Copies != 0;
+    constexpr int kTries = 500, kEachMs = 20;              // the game waits as long, then it goes on
+    int tries = 0;
+    while (g_Uploading.exchange(true) && ++tries < kTries) base::Sleep(kEachMs);
+    if (tries == kTries) base::Log("saves: the last one is still on its way, this one goes with the next");
+    else Pack();
+    g_Writing = false;
+    g_Unsent = true;
+    if (tries < kTries) g_Uploading = false;
     return true;
 }
 
@@ -111,9 +145,12 @@ public:
     void Ready() override { g_Filled = true; }
     bool Changed() override {
         if (!g_Unsent || g_Uploading.exchange(true)) return false;
-        if (!g_Unsent) { g_Uploading = false; return false; }      // Commit() has begun in between
+        if (!g_Copies && !g_Writing) Pack();               // what there was no room for
         g_Next = 0;
-        return true;
+        if (g_Copies) return true;
+        CheckUnsent();                                     // none could be read
+        g_Uploading = false;
+        return false;
     }
     bool Next(char (&file)[64], size_t& size) override {
         if (g_Next == g_Copies) return false;
@@ -129,7 +166,10 @@ public:
         return n;
     }
     void Done(bool kept) override {
-        if (kept) { g_Copies = 0; g_Unsent = false; }
+        if (kept) {
+            g_Copies = 0;
+            CheckUnsent();
+        }
         g_Uploading = false;
     }
 };

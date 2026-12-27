@@ -4,7 +4,7 @@
 
 namespace fights {
 
-void Start(mp::Client& client, void (*show)(const char* text));            // in ModMain()
+void Start(mp::Client& client, void (*show)(const char* text));
 void Struck(uint32_t who, uint16_t quarters, bool down);   // on the client's thread
 
 }  // namespace fights

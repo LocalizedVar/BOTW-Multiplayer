@@ -9,7 +9,7 @@
 namespace saves {
 
 enum Whose : uint32_t { kUndecided, kOwn, kServer };
-void Start();                                              // in ModMain()
+void Start();
 void Decide(Whose whose);                                  // once
 Whose Decided();
 bool Filled();                                             // the server's files have arrived

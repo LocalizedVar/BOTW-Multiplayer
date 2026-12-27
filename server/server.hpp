@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <random>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,12 +19,10 @@ struct ServerSetup {
     std::string name = "BOTW server";
     std::string address = "127.0.0.1";                     // only this PC. "0.0.0.0": everyone who can reach it
     uint16_t port = kDefaultPort;                          // 0: any free one, see Port()
+    // What these mean is said where server.cfg is written: main.cpp.
     size_t mostPlayers = 16;
-    bool allowClientSaves = true;                          // false: a password, and the server keeps the saves
-    std::filesystem::path players = "players";             // where; only used without allowClientSaves
-    bool sharedProgression = false;                        // true: who has a chest opened for them also gets what was in it
-    bool sharedWorld = true;                               // what one player takes from the ground, breaks or kills is gone for all
-    bool pvp = true, pvpSlowTime = false;                  // players can hurt each other; with flurry rush and slow time while aiming
+    bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false;
+    std::filesystem::path players = "players";             // the saves; only used without allowClientSaves
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
     unsigned helloMs = 10000, silenceMs = 30000;           // time to get in, and to say anything afterwards
     std::function<void(const std::string&)> say = [](const std::string&) {};
@@ -109,6 +108,7 @@ private:
     std::map<uint32_t, Owner> m_Mobs;                      // whose game moves an enemy
     struct Loose { uint32_t who, theirs; Thing thing; uint64_t since; };
     std::map<uint32_t, Loose> m_Loose;
+    const uint32_t m_World = std::random_device{}();       // m_Loose isn't kept: after a new start its numbers begin again
     uint32_t m_NextLoose = 1;
     uint64_t m_Forgot = 0;
     std::map<std::string, Wrong> m_Wrong;                  // passwords, by address

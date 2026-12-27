@@ -54,9 +54,11 @@ int main(int argc, char** argv) {
     mp::ServerSetup setup;
     setup.say = Say;
     setup.name = config.Text("Name", "My BOTW server", "What players see when they join.");
-    setup.address = config.Text("Address", "127.0.0.1", "127.0.0.1: only games on this PC can join.\n0.0.0.0: everyone who can reach this PC. From the internet that also needs the port opened in the router.");
+    setup.address = config.Text("Address", "127.0.0.1",
+        "127.0.0.1: only games on this PC can join.\n"
+        "0.0.0.0: everyone who can reach this PC. From the internet that also needs the port opened in the router.");
     setup.port = static_cast<uint16_t>(config.Number("Port", mp::kDefaultPort, 1, 65535));
-    setup.mostPlayers = static_cast<size_t>(config.Number("MaxPlayers", 16, 1, 64));
+    setup.mostPlayers = static_cast<size_t>(config.Number("MaxPlayers", 16, 1, 64, "Up to 64. Each player sees the 16 nearest others."));
     setup.allowClientSaves = config.Yes("AllowClientSaves", true,
         "true:  everyone plays with the save file of their own game, and saves there. The server keeps nothing.\n"
         "false: the server keeps the saves, in players/. Players log in with a name and a password, which they choose when they first join.\n"
@@ -86,7 +88,10 @@ int main(int argc, char** argv) {
     {
         mp::Plugins plugins(server, home / "plugins", Say);
         plugins.Load();
-        Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Saves: " + (setup.allowClientSaves ? "the players' own" : "kept here") + ". Chests: " + (setup.sharedProgression ? "everyone gets what is in them" : "one gets what is in them") + ". World: " + (setup.sharedWorld ? "shared" : "everyone's own") + ". PvP: " + (setup.pvp ? "on" : "off") + ". Ctrl+C ends it.");
+        Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Ctrl+C ends it.");
+        Say(std::string("Saves: ") + (setup.allowClientSaves ? "the players' own" : "kept here") +
+            ". Chests: " + (setup.sharedProgression ? "everyone gets what is in them" : "one gets what is in them") +
+            ". World: " + (setup.sharedWorld ? "shared" : "everyone's own") + ". PvP: " + (setup.pvp ? "on" : "off"));
         auto last = std::chrono::steady_clock::now();
         while (!g_Stop) {
             server.Step(50);

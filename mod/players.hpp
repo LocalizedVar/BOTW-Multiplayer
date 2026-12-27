@@ -5,10 +5,11 @@
 
 namespace players {
 
-void Start(mp::Client& client);                            // in ModMain(), after botw::StartWorld()
+void Start(mp::Client& client);                            // after botw::StartWorld()
 // Those who can be seen here, where they are drawn. On the game's thread.
+inline constexpr unsigned kMostSeen = 16;                  // the nearest ones: each is a second Link with clothes and weapons
 struct Seen { uint32_t number; float x, y, z, turn; };
-unsigned Near(Seen (&out)[16]);
+unsigned Near(Seen (&out)[kMostSeen]);
 bool SameMap(const mp::Place& place);                      // as this player's
 void MapHere(char (&out)[32]);                             // for mp::Place
 void DrawNames(ui::Canvas& canvas);                        // on the drawing thread

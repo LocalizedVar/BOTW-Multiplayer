@@ -35,14 +35,16 @@ typedef struct MpPlace { char map[32]; float x, y, z, turn; uint8_t motion; } Mp
 typedef struct MpServer {                                   /* what a plugin can do; `self` is the first field of MpPlugin */
     uint32_t api;                                           /* MP_PLUGIN_API of the server. New functions only come at the end */
     void (*log)(void* self, const char* line);
-    const char* (*setting)(void* self, const char* key, const char* usual);   /* from its config.cfg; a missing one is added there with its usual value */
+    /* from its config.cfg; a missing one is added there with its usual value */
+    const char* (*setting)(void* self, const char* key, const char* usual);
     const char* (*folder)(void* self);                      /* its own folder, for files of its own */
     int (*players)(uint32_t* numbers, int most);            /* who is there; returns how many */
     const char* (*player_name)(uint32_t player);            /* null if there is none */
     int (*player_place)(uint32_t player, MpPlace* out);     /* 0: not in the world yet */
     void (*say)(uint32_t player, const char* text);         /* on the player's screen; 0: everyone's */
     void (*kick)(uint32_t player, const char* why);
-    void (*send)(uint32_t player, const char* channel, const void* data, uint32_t size);   /* to a mod on the player's side; 0: everyone. At most 16000 bytes */
+    /* to a mod on the player's side; 0: everyone. At most 16000 bytes */
+    void (*send)(uint32_t player, const char* channel, const void* data, uint32_t size);
 } MpServer;
 
 typedef struct MpPlugin {                                   /* what a plugin wants to hear; leave the rest 0 */
@@ -56,8 +58,10 @@ typedef struct MpPlugin {                                   /* what a plugin wan
     void (*left)(uint32_t player);
     int (*moved)(uint32_t player, const MpPlace* place);    /* 0: others don't get to see it */
     void (*message)(uint32_t player, const char* channel, const void* data, uint32_t size);
-    int (*saving)(uint32_t player, const char* file, const void* data, uint32_t size);     /* a save file, only without AllowClientSaves. 0: don't keep any of this save */
-    int (*opened)(uint32_t player, const char* chest, const char* item);   /* since 2. A chest nobody had opened before. 0: it isn't opened for the others */
+    /* a save file, only without AllowClientSaves. 0: don't keep any of this save; the player is told */
+    int (*saving)(uint32_t player, const char* file, const void* data, uint32_t size);
+    /* since 2. A chest nobody had opened before. 0: it isn't opened for the others */
+    int (*opened)(uint32_t player, const char* chest, const char* item);
 } MpPlugin;
 
 typedef int (*MpPluginLoadFunction)(const MpServer* server, MpPlugin* plugin);

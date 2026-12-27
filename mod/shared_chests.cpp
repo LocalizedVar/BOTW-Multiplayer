@@ -17,7 +17,7 @@ struct Theirs {
     uint8_t tries;
     bool given, told;
 };
-constexpr unsigned kMost = 2048;                           // the game has about 1700
+constexpr unsigned kMost = mp::kMaxChests;
 Theirs g_All[kMost];
 std::atomic<unsigned> g_Count{0};                          // only the client's thread adds, only the game's looks at what is there
 
@@ -32,18 +32,15 @@ const char* NameOf(const char* item) {
     return item;
 }
 
-template <size_t N> void Copy(char (&to)[N], const char* from) { size_t i = 0; for (; from[i] && i + 1 < N; ++i) to[i] = from[i]; to[i] = 0; }
-
 void OnTheirs(const char* chest, const char* item, const char* who) {      // on the client's thread
-    uint32_t number = 0;
-    for (const char* p = chest; *p; ++p) number = *p >= '0' && *p <= '9' ? number * 10 + static_cast<uint32_t>(*p - '0') : 0;
+    const uint32_t number = mp::NumberAtEnd(chest);
     const unsigned n = g_Count;
     for (unsigned i = 0; i < n; ++i) if (g_All[i].number == number && ui::Eq(g_All[i].chest, chest)) return;       // told again after a lost connection
     if (n == kMost) return;
     Theirs& t = g_All[n];
-    Copy(t.chest, chest);
-    Copy(t.item, item);
-    Copy(t.who, who);
+    mp::Copy(t.chest, chest);
+    mp::Copy(t.item, item);
+    mp::Copy(t.who, who);
     t.number = number;
     g_Count = n + 1;
 }

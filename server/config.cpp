@@ -57,7 +57,8 @@ int Config::Number(const std::string& key, int usual, int least, int most, const
     const std::string v = Text(key, std::to_string(usual), about);
     if (!v.empty() && v.size() < 9 && v.find_first_not_of("0123456789") == std::string::npos)
         if (const int n = std::stoi(v); n >= least && n <= most) return n;
-    m_Complaints.push_back(key + " has to be a number from " + std::to_string(least) + " to " + std::to_string(most) + ", not '" + v + "'. Using " + std::to_string(usual));
+    m_Complaints.push_back(key + " has to be a number from " + std::to_string(least) + " to " + std::to_string(most) + ", not '" + v + "'. Using " +
+                           std::to_string(usual));
     return usual;
 }
 

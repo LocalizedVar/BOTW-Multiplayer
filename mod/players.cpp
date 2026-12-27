@@ -1,4 +1,5 @@
 #include "players.hpp"
+#include "actors.hpp"
 #include "base/log.hpp"
 #include "base/system.hpp"
 #include "botw/link_twin.hpp"
@@ -9,9 +10,8 @@
 namespace players {
 namespace {
 
-constexpr unsigned kMost = 16;
 constexpr float kAppear = 150, kVanish = 180;              // metres
-constexpr float kPi = 3.14159265f;
+using actors::Around;
 
 mp::Client* g_Client = nullptr;
 
@@ -27,19 +27,13 @@ struct Shown {
     bool posed = false;                                    // else they are too far away for the server to tell
     botw::Pose pose{}, fromPose{}, toPose{};
 };
-Shown g_Shown[kMost];
+Shown g_Shown[kMostSeen];
 
 struct Tag { float x, y, z; char name[mp::kMaxName + 1]; };
 std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for the tags
-Tag g_Tags[kMost];
+Tag g_Tags[kMostSeen];
 unsigned g_TagCount = 0;
 uint64_t g_TagsAt = 0;
-
-float Around(float a) { while (a > kPi) a -= 2 * kPi; while (a < -kPi) a += 2 * kPi; return a; }
-float Far(float ax, float ay, float az, const botw::Matrix& b) {   // squared
-    const float x = ax - b.X(), y = ay - b.Y(), z = az - b.Z();
-    return x * x + y * y + z * z;
-}
 
 static_assert(botw::kPoseBytes <= mp::kMaxPose && sizeof(mp::Look) == sizeof(botw::Look));
 template <class A, class B> void CopyLook(const A& from, B& to) {
@@ -102,12 +96,12 @@ void Follow(Shown& s, const mp::Other& o) {
         float t = s.since ? static_cast<float>(now - s.since) : 0;         // how long the last one took to come
         const float least = 0.066f * static_cast<float>(base::kTicksPerSecond), most = 0.25f * static_cast<float>(base::kTicksPerSecond);
         t = t < least ? least : t > most ? most : t;
-        s.ticks = s.ticks > 0 ? s.ticks + (t - s.ticks) * 0.2f : t;
+        s.ticks = s.ticks > 0 ? s.ticks + (t - s.ticks) * 0.2f : t;        // smoothed: one that is late makes nobody slow
         s.since = now;
         s.news = o.news;
         s.to = o.place;
     }
-    float k = static_cast<float>(now - s.since) / (s.ticks * 1.15f);
+    float k = static_cast<float>(now - s.since) / (s.ticks * actors::kLonger);
     if (k > 1) k = 1;
     s.x = s.fromX + (s.to.x - s.fromX) * k;
     s.y = s.fromY + (s.to.y - s.fromY) * k;
@@ -116,26 +110,46 @@ void Follow(Shown& s, const mp::Other& o) {
     if (s.posed) botw::pose::Between(s.fromPose, s.toPose, k, s.pose);
 }
 
+// The nearest ones of those who are on this map: their places in `others`. Who is shown already stays until someone is clearly nearer.
+unsigned Nearest(const mp::Other* others, unsigned count, const botw::Matrix& link, unsigned (&out)[kMostSeen]) {
+    char map[32];
+    MapHere(map);
+    float far[kMostSeen];
+    unsigned n = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const mp::Other& o = others[i];
+        if (!o.placed || !ui::Eq(o.place.map, map)) continue;
+        bool shown = false;
+        for (const Shown& s : g_Shown) shown = shown || s.number == o.number;
+        float d = actors::Of(o.place).Far(actors::Of(link));
+        const float limit = shown ? kVanish : kAppear;
+        if (d > limit * limit) continue;
+        if (shown) d *= 0.7f;
+        unsigned at = n < kMostSeen ? n++ : kMostSeen;     // sorted: where it belongs
+        if (at == kMostSeen && d >= far[--at]) continue;
+        for (; at && far[at - 1] > d; --at) { far[at] = far[at - 1]; out[at] = out[at - 1]; }
+        far[at] = d;
+        out[at] = i;
+    }
+    return n;
+}
+
 void OnFrame() {
     static mp::Other s_Others[mp::kMostOthers];
     botw::Matrix link;
     const bool there = botw::Link(link);
     if (there) { TellWhereLinkIs(link); TellWhatLinkWears(); }
-    const unsigned n = there ? g_Client->Others(s_Others, mp::kMostOthers) : 0;
-    char map[32] = {};
-    if (there) MapHere(map);
+    unsigned nearest[kMostSeen];
+    const unsigned n = there ? Nearest(s_Others, g_Client->Others(s_Others, mp::kMostOthers), link, nearest) : 0;
     for (Shown& s : g_Shown) s.wanted = false;
     unsigned tags = 0;
-    static Tag s_Tags[kMost];
+    static Tag s_Tags[kMostSeen];
     for (unsigned i = 0; i < n; ++i) {
-        const mp::Other& o = s_Others[i];
-        if (!o.placed || !ui::Eq(o.place.map, map)) continue;
+        const mp::Other& o = s_Others[nearest[i]];
         Shown* s = nullptr;
         for (Shown& a : g_Shown) if (a.number == o.number) s = &a;
-        const float far = Far(o.place.x, o.place.y, o.place.z, link), limit = s ? kVanish : kAppear;
-        if (far > limit * limit) continue;
         for (Shown& a : g_Shown) if (!s && !a.number && !a.twin.OnItsWay()) s = &a;
-        if (!s) break;
+        if (!s) continue;                                  // the one it takes the place of is still on its way out
         if (!s->number) { s->number = o.number; s->news = 0; s->since = 0; s->ticks = 0; s->posed = false; base::Log("player %s comes into view", o.player); }
         s->wanted = true;
         Follow(*s, o);
@@ -170,7 +184,7 @@ void MapHere(char (&out)[32]) {
     for (unsigned i = 0; i < 32; ++i) out[i] = s.s[i];
 }
 
-unsigned Near(Seen (&out)[16]) {
+unsigned Near(Seen (&out)[kMostSeen]) {
     unsigned n = 0;
     for (const Shown& s : g_Shown) if (s.number && s.wanted) out[n++] = {s.number, s.x, s.y, s.z, s.turn};
     return n;
@@ -180,7 +194,7 @@ bool SameMap(const mp::Place& place) { char here[32]; MapHere(here); return ui::
 void Start(mp::Client& client) { g_Client = &client; botw::StartTwins(); botw::OnFrame(OnFrame); }
 
 void DrawNames(ui::Canvas& c) {
-    static Tag s_Tags[kMost];
+    static Tag s_Tags[kMostSeen];
     unsigned n;
     {
         mp::Lock l(g_Busy);

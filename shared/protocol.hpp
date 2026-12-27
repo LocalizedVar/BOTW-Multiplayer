@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include "text.hpp"
 
 namespace mp {
 
@@ -18,6 +19,7 @@ inline constexpr size_t kMaxName = 16;                     // of a player: lette
 inline constexpr size_t kMaxPose = 512;                    // bytes
 inline constexpr size_t kMaxThing = 40, kMaxChest = 64;    // with the 0 at the end
 inline constexpr size_t kMaxChests = 2048;                 // the game has about 1600
+inline constexpr size_t kMaxLoose = 300;                   // things that lie around, on the whole server
 inline constexpr size_t kMaxMobs = 24;                     // in one message
 inline constexpr size_t kChunk = 8 * 1024;                 // of a file, in one message
 inline constexpr size_t kMaxSaveFile = 4 << 20, kMaxSaveFiles = 64;
@@ -45,7 +47,7 @@ enum class Kind : uint8_t {
     Opened = 16,     // c: text chest, text item: the player has opened it, and this was in it
                      // s: text chest, text item, text who: open it here, too. The item is for this player; "" is none
 
-    Rules = 17,      // s: u8, see enum Rule. After Welcome
+    Rules = 17,      // s: u8, see enum Rule; u32 which world: another number means that the numbers of Drop begin anew. After Welcome
     Claim = 18,      // c: text chest: the player is about to open it
                      // s: text chest, u8 1 = go on, 0 = someone else was first, what is in it is theirs
     Gone = 19,       // c: text thing (GoodThing): the player has taken, broken or killed it
@@ -106,7 +108,8 @@ inline bool Begins(const char* s, const char* with) { for (; *with; ++s, ++with)
 inline bool Has(const char* s, const char* part) { for (; *s; ++s) if (Begins(s, part)) return true; return false; }
 inline bool Plain(const char* s, size_t room) {            // letters, digits and _, and short enough
     size_t n = 0;
-    for (; s[n]; ++n) if (n + 1 >= room || !((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= '0' && s[n] <= '9') || s[n] == '_')) return false;
+    for (; s[n]; ++n)
+        if (n + 1 >= room || !((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= '0' && s[n] <= '9') || s[n] == '_')) return false;
     return true;
 }
 }  // namespace names
@@ -140,7 +143,9 @@ inline bool GoodThing(const char* s) {
     while (*s && *s != '_') ++s;
     if (!*s++) return false;
     if (names::Begins(s, "Weapon_Sword_070")) return false;                // the Master Sword is pulled, not found
-    if (names::Begins(s, "Enemy_")) return !names::Begins(s, "Enemy_SiteBoss") && !names::Begins(s, "Enemy_Ganon") && !names::Begins(s, "Enemy_Assassin_Boss") && !names::Begins(s, "Enemy_Priest");
+    if (names::Begins(s, "Enemy_"))
+        return !names::Begins(s, "Enemy_SiteBoss") && !names::Begins(s, "Enemy_Ganon") && !names::Begins(s, "Enemy_Assassin_Boss") &&
+               !names::Begins(s, "Enemy_Priest");
     static constexpr const char* kKinds[] = {"Item_", "Weapon_", "Barrel", "Kibako", "Pot_", "BoxWater",
         "Obj_BarrelOld", "Obj_BreakBox", "Obj_Mineral", "Obj_Arrow", "Obj_BombArrow", "Obj_FireArrow", "Obj_IceArrow", "Obj_ElectricArrow",
         "PutRupee", "Animal_Insect_"};
@@ -150,9 +155,11 @@ inline bool GoodThing(const char* s) {
 // What the game may be told to put on the ground.
 inline bool GoodLoose(const char* s) {
     if (!names::Plain(s, kMaxThing) || names::Has(s, "_Sheath") || names::Begins(s, "Weapon_Quiver") || names::Has(s, "sheath")) return false;
-    static constexpr const char* kKinds[] = {"Item_Fruit_", "Item_Mushroom", "Item_Plant", "Item_Material", "Item_Meat", "Item_Fish", "Item_FishGet", "Item_Insect", "Item_Enemy_",
-        "Item_Ore_", "Item_Roast", "Item_Boiled", "Item_Chilled", "Animal_Insect_", "Weapon_Sword_", "Weapon_Lsword_", "Weapon_Spear_",
-        "Weapon_Bow_", "Weapon_Shield_", "PutRupee", "Obj_Arrow", "Obj_FireArrow", "Obj_IceArrow", "Obj_ElectricArrow", "Obj_BombArrow", "Obj_AncientArrow", "Obj_FireWoodBundle"};
+    static constexpr const char* kKinds[] = {"Item_Fruit_",    "Item_Mushroom",    "Item_Plant",        "Item_Material",  "Item_Meat",     "Item_Fish",
+                                             "Item_FishGet",   "Item_Insect",      "Item_Enemy_",       "Item_Ore_",      "Item_Roast",    "Item_Boiled",
+                                             "Item_Chilled",   "Animal_Insect_",   "Weapon_Sword_",     "Weapon_Lsword_", "Weapon_Spear_", "Weapon_Bow_",
+                                             "Weapon_Shield_", "PutRupee",         "Obj_Arrow",         "Obj_FireArrow",  "Obj_IceArrow",  "Obj_ElectricArrow",
+                                             "Obj_BombArrow",  "Obj_AncientArrow", "Obj_FireWoodBundle"};
     for (const char* kind : kKinds) if (names::Begins(s, kind)) return true;
     return false;
 }

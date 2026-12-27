@@ -10,14 +10,28 @@ namespace mp::network {
 
 bool Start() { return sockets::Begin(); }
 
-int Open(const char* address, uint16_t port) {
+int Open(const char* address, uint16_t port, const std::atomic<bool>& stop) {
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(port);
     if (inet_pton(AF_INET, address, &to.sin_addr) != 1) return -1;
     const sockets::Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == sockets::kNone) return -1;
-    if (connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 0) { sockets::Close(s); return -1; }
+    sockets::DontWait(s);
+    bool there = connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0;
+    if (!there && sockets::OnItsWay()) {
+        for (int i = 0; i < 200 && !there && !stop; ++i) {
+            sockets::Watched one{s, POLLOUT, 0};
+            if (sockets::Wait(&one, 1, 50) == 0) continue;
+            int error = 0;
+            sockets::Length size = sizeof(error);
+            getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size);
+            there = error == 0 && (one.revents & POLLOUT) && !(one.revents & (POLLERR | POLLHUP));
+            break;
+        }
+    }
+    if (!there) { sockets::Close(s); return -1; }
+    sockets::DontWait(s, false);
     sockets::AtOnce(s);
     return static_cast<int>(s);
 }
@@ -43,7 +57,6 @@ int Receive(int s, void* to, size_t most, unsigned waitMs) {
 }
 
 void Close(int s) { sockets::Close(static_cast<sockets::Socket>(s)); }
-int LastError() { return sockets::Error(); }
 uint64_t Milliseconds() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());

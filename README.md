@@ -1,6 +1,7 @@
 # BOTW-Multiplayer
 
-Breath of the Wild 1.9.0 with other people, in an emulator: a server, and a mod that joins it. Version 0.3.0.
+Breath of the Wild with other people, in an emulator: a server, and a mod that joins it. Version 0.3.0.
+Made for versions 1.0.0, 1.6.0, 1.8.1, 1.8.2 and 1.9.0 of the game.
 
 -   The other players are in your world as Link, in the clothes and with the weapons they have, moving as they do, with their name above.
 -   **One world**: what someone takes, breaks or kills is gone for all, enemies nearby move for all as in the game of one of them, and what is dropped can be taken by anyone.
@@ -17,11 +18,11 @@ It is the plain game. The randomizer is to become an addon of the server later.
 
 | Path | What |
 |---|---|
-| `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `sha256.hpp`: the login. `sockets.hpp`: the network of Windows and Linux |
+| `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `text.hpp`: small helpers for texts. `sha256.hpp`: the login. `sockets.hpp`: the network of Windows and Linux |
 | `client/` | The client for any mod. `network_switch.cpp` is the network in the game, `network_pc.cpp` the one in the tests |
-| `mod/` | The mod: join screen, console, other players, shared chests and world (`shared_world`), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
+| `mod/` | The mod: join screen, console, other players, shared chests and world (`shared_world`, with `enemies`, `loose` for things that lie around, and `news` for what waits for the game), players against each other (`fights`), saves of the server. `item_names.inc` is made by `tools/gen_item_names.py` |
 | `server/` | The server, in C++, for Windows and Linux. `linux/SETUP.md`: how to run it on a Linux machine. `plugin.h` is all a server addon needs, `plugins_src/Welcome` the example |
-| `tests/` | The real client against the real server, in nine parts at once |
+| `tests/` | `net_test`: the real client against the real server. `mod_test`: parts of the mod that need no game. All at once, on GitHub too (without the mod) |
 | `tools/` | What makes files of the mod from the game's own. The game's files themselves are not in here |
 
 ## Building and testing
@@ -33,7 +34,7 @@ py -3.12 -I build.py dev       # build\dev\exefs, steered by a file, for tests. 
 py -3.12 -I tests\run.py       # must end with ALL OK
 ```
 
-Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by itself; the mod also devkitA64 and BOTW-ModdingSDK in the folder next to this one (or where `BOTW_MODDING_SDK` says).
+Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by itself; the mod also devkitA64 and BOTW-ModdingSDK in the folder next to this one (or where `BOTW_MODDING_SDK` says), at the commit `build.py` names or a later one.
 
 ## Playing
 
@@ -54,7 +55,7 @@ where there is something to choose. All are off at first, are only for this play
 | `Name` | My BOTW server | |
 | `Address` | 127.0.0.1 | Only this PC. `0.0.0.0` lets everyone in who can reach it |
 | `Port` | 26190 | TCP |
-| `MaxPlayers` | 16 | Up to 64 |
+| `MaxPlayers` | 16 | Up to 64. Each player sees the 16 nearest others |
 | `AllowClientSaves` | true | See below |
 | `SharedProgression` | false | What the others get from a chest someone opens. See below |
 | `SharedWorld` | true | Items, enemies and things that break are the same for all. See below |
@@ -71,7 +72,6 @@ A server that was there before gets the new settings added to its file with thes
 -   **With `AllowClientSaves = true` this goes into the players' own saves.** A chest someone else has emptied stays empty there, also when they play alone later.
 -   The server keeps them in `chests.txt`: chest, what was in it, who opened it. Delete the file (while the server is off) to begin anew; delete a line for one chest.
 -   Others see it when the opener closes the box that tells what was in it. An opened chest is gone when one comes back to that place: the game does that by itself.
-
 -   Two at the same chest: the server says who was first. The other finds it empty.
 
 **`SharedWorld`**:
@@ -79,7 +79,7 @@ A server that was there before gets the new settings added to its file with thes
 -   Weapons and items that lie in the world, pots, crates, barrels and ore: once someone has taken or broken one, it is gone for all, also where they haven't been yet.
 -   Enemies: one of the players nearby has them in their game, the others see them there: place, animation, hearts. Who hits one has it from then on. A dead one is dead for all, and leaves
     its things once, for all.
--   What a player drops from the inventory, puts down or throws can be taken by anyone, a weapon with the hits it has left. It lies there for 20 minutes.
+-   What a player drops from the inventory, puts down or throws can be taken by anyone, a weapon with the hits it has left. It lies there for 20 minutes, and at most 300 things lie around on the whole server: whoever drops very much pushes out their own first.
 -   The server forgets what is gone after 168 minutes, as a blood moon would, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
 -   Not shared: bosses at all, Taluses and Moldugas as they move (their end is), enemies that appear at random at night, animals.
 -   Two who take the same thing within the time of their connection may both get it. For chests that can't happen.
@@ -105,7 +105,7 @@ A DLL (on Linux a `.so`) in `plugins\`. Its settings are in `plugins\<its name>\
 `server/plugin.h` explains the rest. An addon hears of players who join, leave, move, save, open a chest, and of messages from mods; it can keep someone out, hide a move,
 keep a chest from being shared, turn down a save, write on the screen and send messages to a mod. It runs inside the server: only use ones you trust.
 
-## State (24 Dec 2026)
+## State (27 Dec 2026)
 
 **Seen in Eden**, two games and the server on one PC:
 
@@ -118,6 +118,14 @@ keep a chest from being shared, turn down a save, write on the screen and send m
     to the other, dead for both; a weapon and an ore dropped by one and taken by the other; two opening one chest in the same moment, twice.
 -   0.3.0: blows and arrows of one player hurting the other, a raised shield, no slow time in the air near the other; the console, a talk in Kakariko with instant text, both scenes of a
     shrine's lift skipped; both in the same shrine.
+
+**Seen in Eden, played by a script** (27 Dec 2026): one game, and a second player who is only a program.
+
+-   In 1.0.0, 1.6.0, 1.8.2 and 1.9.0: joining, the other in view, a sword taken from the ground, a blow with it, the sword thrown and shared, the connection cut and back again,
+    an enemy hit and led by the other, a barrel and an enemy removed by the other, a blow received. 1.8.1 is built the same as 1.8.2, but wasn't tried.
+-   Only in 1.9.0: an apple taken while the connection was cut, told to the server afterwards; a server that keeps the saves: loading from there, saving, saving while the
+    connection was cut, and the player's own save files unchanged.
+-   Version 1.0.0 sometimes stops while starting in Eden, also without a mod. Start it again.
 
 **How it works**: a player sends their pose, 405 bytes, about 15 times a second, so there is no list of animations that could miss one. That makes about 7 KB a second from each player to
 each other one within 250 m in the same place; the server leaves it out for the others.

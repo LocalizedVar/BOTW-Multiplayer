@@ -4,7 +4,7 @@
 
 namespace shared_chests {
 
-// In ModMain(). `show` is for the player: what they got from a chest someone else opened.
+// `show` is for the player: what they got from a chest someone else opened.
 void Start(mp::Client& client, void (*show)(const char* text));
 
 }  // namespace shared_chests
