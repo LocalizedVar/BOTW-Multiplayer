@@ -124,24 +124,16 @@ bool Server::HealthOf(uint32_t player, int& life, int& most, bool& down) const {
 
 void Server::ReadFound() {
     if (m_Setup.found.empty()) return;
-    std::ifstream in(m_Setup.found);
-    std::string line, kind, who;
-    size_t bad = 0;
-    while (std::getline(in, line)) {
-        std::istringstream words(line);
-        if (!(words >> kind)) continue;
+    EachLine(m_Setup.found, m_Setup.say, [this](std::istream& words) {
+        std::string kind, who;
         int number = -1;
+        if (!(words >> kind >> number >> who)) return false;
         const bool tower = kind == "tower";
-        if (!(words >> number >> who) || (!tower && kind != "shrine") || number < 0 || number >= (tower ? kFinds - kFirstTower : kFirstTower) ||
-            !GoodFind(static_cast<uint8_t>(tower ? kFirstTower + number : number)) || !GoodName(who.c_str())) {
-            ++bad;
-            continue;
-        }
-        m_Found.try_emplace(static_cast<uint8_t>(tower ? kFirstTower + number : number), who);
-    }
-    in.clear();
-    if (in.is_open() && in.seekg(-1, std::ios::end) && in.get() != '\n') std::ofstream(m_Setup.found, std::ios::app) << '\n';        // cut off by an editor
-    if (bad) m_Setup.say(Utf8(m_Setup.found) + ": " + std::to_string(bad) + " lines make no sense and were skipped");
+        if ((!tower && kind != "shrine") || number < 0 || number >= (tower ? kFinds - kFirstTower : kFirstTower) || !GoodName(who.c_str())) return false;
+        const auto what = static_cast<uint8_t>(tower ? kFirstTower + number : number);
+        if (GoodFind(what)) m_Found.try_emplace(what, who);
+        return GoodFind(what);
+    });
 }
 
 void Server::SendAllFound(uint32_t to) {

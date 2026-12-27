@@ -153,6 +153,11 @@ inline bool Plain(const char* s, size_t room) {            // letters, digits an
         if (n + 1 >= room || !((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= '0' && s[n] <= '9') || s[n] == '_')) return false;
     return true;
 }
+inline size_t NumberLength(const char* s) {                // how many digits "..._123" ends with; 0 without the _
+    size_t n = 0, digits = 0;
+    for (; s[n]; ++n) digits = s[n] >= '0' && s[n] <= '9' ? digits + 1 : 0;
+    return digits < n && s[n - digits - 1] == '_' ? digits : 0;
+}
 inline bool Arrow(const char* s) {                         // one that lies around, or a bundle. Not the ancient ones: none are on the map
     static constexpr const char* kKinds[] = {"Obj_Arrow", "Obj_BombArrow", "Obj_FireArrow", "Obj_IceArrow", "Obj_ElectricArrow"};
     for (const char* kind : kKinds) if (Begins(s, kind)) return true;
@@ -175,17 +180,12 @@ inline bool GoodWeapon(int place, const char* s) {
 }
 // "MainField_TBox_Field_Stone_3063385243": the flag the game keeps for it.
 inline bool GoodChest(const char* s) {
-    if (!names::Plain(s, kMaxChest) || !names::Has(s, "_TBox_") || s[0] == '_') return false;
-    size_t n = 0, digits = 0;
-    for (; s[n]; ++n) digits = s[n] >= '0' && s[n] <= '9' ? digits + 1 : 0;
-    return digits > 0 && digits < n && s[n - digits - 1] == '_';
+    return names::Plain(s, kMaxChest) && names::Has(s, "_TBox_") && s[0] != '_' && names::NumberLength(s);
 }
 // "MainField_Weapon_Lsword_032_3793099266", also a flag of the game. Only what everyone may lose without a quest or a fight going wrong.
 inline bool GoodThing(const char* s) {
     if (!names::Plain(s, kMaxChest) || s[0] == '_') return false;
-    size_t n = 0, digits = 0;
-    for (; s[n]; ++n) digits = s[n] >= '0' && s[n] <= '9' ? digits + 1 : 0;
-    if (!digits || digits > 10 || digits >= n || s[n - digits - 1] != '_') return false;
+    if (const size_t digits = names::NumberLength(s); !digits || digits > 10) return false;
     while (*s && *s != '_') ++s;
     if (!*s++) return false;
     if (names::Begins(s, "Weapon_Sword_070")) return false;                // the Master Sword is pulled, not found

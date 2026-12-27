@@ -384,22 +384,14 @@ bool Server::LetIn(Peer& p) {
 
 void Server::ReadChests() {
     if (m_Setup.chests.empty()) return;
-    std::ifstream in(m_Setup.chests);
-    std::string line, name, item, who;
-    size_t bad = 0;
-    while (std::getline(in, line)) {
-        std::istringstream words(line);
-        if (!(words >> name)) continue;
-        if (!(words >> item >> who) || !GoodChest(name.c_str()) || !known::Chest(NumberAtEnd(name.c_str())) || !(item == "-" || known::Item(item.c_str())) ||
-            !GoodName(who.c_str())) {
-            ++bad;
-            continue;
-        }
+    EachLine(m_Setup.chests, m_Setup.say, [this](std::istream& words) {
+        std::string name, item, who;
+        if (!(words >> name >> item >> who) || !GoodChest(name.c_str()) || !known::Chest(NumberAtEnd(name.c_str())) ||
+            !(item == "-" || known::Item(item.c_str())) || !GoodName(who.c_str()))
+            return false;
         m_Chests.try_emplace(NumberAtEnd(name.c_str()), name, item == "-" ? "" : item, who);
-    }
-    in.clear();
-    if (in.is_open() && in.seekg(-1, std::ios::end) && in.get() != '\n') std::ofstream(m_Setup.chests, std::ios::app) << '\n';      // cut off by an editor
-    if (bad) m_Setup.say(Utf8(m_Setup.chests) + ": " + std::to_string(bad) + " lines make no sense and were skipped");
+        return true;
+    });
 }
 
 // The keys of a shrine are needed by everyone who does it alone. So are two things a quest or a shrine waits for, unless everyone gets them.

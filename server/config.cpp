@@ -1,6 +1,7 @@
 #include "config.hpp"
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 
 namespace mp {
 namespace {
@@ -60,6 +61,18 @@ int Config::Number(const std::string& key, int usual, int least, int most, const
     m_Complaints.push_back(key + " has to be a number from " + std::to_string(least) + " to " + std::to_string(most) + ", not '" + v + "'. Using " +
                            std::to_string(usual));
     return usual;
+}
+
+void EachLine(const std::filesystem::path& file, const std::function<void(const std::string&)>& say, const std::function<bool(std::istream&)>& take) {
+    std::ifstream in(file);
+    size_t bad = 0;
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream words(line);
+        if (!(words >> std::ws).eof() && !take(words)) ++bad;
+    }
+    in.clear();
+    if (in.is_open() && in.seekg(-1, std::ios::end) && in.get() != '\n') std::ofstream(file, std::ios::app) << '\n';        // cut off by an editor
+    if (bad) say(Utf8(file) + ": " + std::to_string(bad) + " lines make no sense and were skipped");
 }
 
 }  // namespace mp

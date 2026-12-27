@@ -1,6 +1,8 @@
 #pragma once
 // Settings files: "Key = value", one per line, # begins a comment. A setting that is missing is added with its usual value.
 #include <filesystem>
+#include <functional>
+#include <iosfwd>
 #include <string>
 #include <utility>
 #include <vector>
@@ -8,6 +10,9 @@
 namespace mp {
 
 inline std::string Utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return {s.begin(), s.end()}; }     // string() fails for some letters
+
+// Files the server adds lines to: `take` gets the words of each line that isn't empty, and says whether they make sense. The others are reported.
+void EachLine(const std::filesystem::path& file, const std::function<void(const std::string&)>& say, const std::function<bool(std::istream&)>& take);
 
 class Config {
 public:
