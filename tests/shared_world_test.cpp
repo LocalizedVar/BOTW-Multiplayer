@@ -23,6 +23,7 @@ static void (*g_Frame)() = nullptr;
 static botw::May (*g_MayOpen)(const char*) = nullptr;
 static uint32_t g_Followed = 0;
 static int g_InPouch = 0;
+static unsigned g_Near = 1;                                // other players
 
 namespace base { uint64_t Ticks() { return g_Now; } }
 namespace botw {
@@ -54,10 +55,11 @@ void Weather(uint8_t, uint8_t) {}
 void Warp(const mp::Place&) {}
 }  // namespace together
 namespace players {
-unsigned Near(Seen (&out)[kMostSeen]) {                    // the other one, number 7, is 3 m away
+unsigned Near(Seen (&out)[kMostSeen]) {                    // the other one, number 7, is 3 m away. Sometimes there is an 8, too
     if (g_Meanwhile) { const auto f = std::move(g_Meanwhile); g_Meanwhile = nullptr; f(); }
     out[0] = {7, 3, 0, 0, false, true};
-    return 1;
+    out[1] = {8, 4, 0, 0, false, true};
+    return g_Near;
 }
 bool SameMap(const mp::Place& p) { return ui::Eq(p.map, "MainField"); }
 void MapHere(char (&out)[32]) { mp::Copy(out, "MainField"); }
@@ -93,11 +95,13 @@ static mp::Client g_Client;
 static mp::WorldEvents* g_Server;                          // what comes from it
 
 static void Frames(int n) { for (int i = 0; i < n; ++i) { g_Now += base::kTicksPerSecond / 30; g_Frame(); } }
-static void Theirs(uint32_t mob, int life) {
-    const mp::Mob m{mob, 2, 0, 0, 0, static_cast<uint16_t>(life), 0, "Attack"};
+static void Theirs(uint32_t mob, int life, bool hurt = false) {
+    const mp::Mob m{mob, 2, 0, 0, 0, static_cast<uint16_t>(life), 0, hurt, "Attack"};
     g_Server->Mobs(7, &m, 1);
 }
-static void FramesWithTheirs(int n, uint32_t mob, int life) { for (int i = 0; i < n; ++i) { if (i % 3 == 0) Theirs(mob, life); Frames(1); } }
+static void FramesWithTheirs(int n, uint32_t mob, int life, bool hurt = false) {
+    for (int i = 0; i < n; ++i) { if (i % 3 == 0) Theirs(mob, life, hurt); Frames(1); }
+}
 static botw::FakeActor& Add(const char* name, uint32_t number, int life, float x) {
     botw::FakeActor& a = botw::g_Actors.emplace_back();
     a.name = name; a.number = number; a.life = life; a.at = botw::Standing(x, 0, 0, 0);
@@ -162,8 +166,7 @@ static void GreatOnes() {
 }
 
 static void ToughOnes() {
-    Check(tough::Life(13, 50, 1) == 19 && tough::Life(4000, 200, 15) == 124000 && tough::Unhurt(19, 13, 50) && tough::Unhurt(13, 13, 50) &&
-              !tough::Unhurt(18, 13, 50) && tough::Unhurt(13, 13, 0) && !tough::Unhurt(12, 13, 0), "how much life for how many");
+    Check(tough::Life(13, 50, 1) == 19 && tough::Life(4000, 200, 15) == 124000 && tough::Life(13, 0, 5) == 13, "how much life for how many");
     g_Server->Tougher(50);
     botw::FakeActor& mob = Add("Enemy_Moriblin_Middle", 45, 100, 10);
     botw::FakeActor& far = Add("Enemy_Moriblin_Middle", 46, 100, -98);
@@ -174,17 +177,53 @@ static void ToughOnes() {
     Check(far.life == 100 && hurt.life == 60 && !Told("hit"), "not where only one is, and not one that is hurt already");
     FramesWithTheirs(30, 45, 200);
     Check(mob.life == 200, "it has what it has in its owner's game");
+    Frames(60);
+    g_Near = 0;
+    Frames(5);
+    const int alone = mob.life;
+    g_Near = 2;
+    Frames(5);
+    Check(alone == 100 && mob.life == 200, "as long as nobody hits it, it goes with the players who are near");
+    g_Near = 1;
+    FramesWithTheirs(30, 45, 200);
     mob.life -= 30;
     Frames(1);
-    FramesWithTheirs(90, 45, 170);
+    FramesWithTheirs(90, 45, 170, true);
     Check(Told("hit 45 -30;") && mob.life == 170, "blows count as always");
     Frames(60);
     Check(mob.life == 170, "and then it stays as it is");
     g_Server->Hit(7, 46, 20);
     Frames(30);
     Check(far.life == 80, "a blow of the other's counts for one that was left alone, too");
-    for (auto* a : {&mob, &far, &hurt}) { a->number = 0; botw::End(botw::Address(*a)); }
+    botw::FakeActor& late = Add("Enemy_Moriblin_Middle", 48, 100, 10);
+    FramesWithTheirs(30, 48, 130, true);
+    Check(late.life == 130, "whoever comes later sees what is left of one that is hurt, also if it is more than usual");
+    FramesWithTheirs(30, 48, 100, true);
+    Frames(90);
+    Check(late.life == 100 && Told("mob 48 100;"), "and it gets nothing back when they have it, whatever the number");
+    late.at = botw::Standing(150, 0, 0, 0);
+    Frames(5);
+    late.at = botw::Standing(10, 0, 0, 0);
+    Frames(30);
+    Check(late.life == 100, "nor when they have been away from it for a while");
+    for (auto* a : {&mob, &far, &hurt, &late}) { a->number = 0; botw::End(botw::Address(*a)); }
     g_Server->Tougher(0);
+}
+
+static void JoinedTwice() {                                // while Link isn't there, with a long list each time
+    Add("Barrel", 71, 1, 5);
+    g_LinkIsHere = false;
+    Frames(3);
+    for (int again = 0; again < 2; ++again) {
+        g_Server->Rules(29, true);
+        for (int i = 0; i < 5000; ++i) g_Server->Gone(("MainField_Barrel_" + std::to_string(100000 + i)).c_str(), 0);
+        g_Server->Gone("MainField_Barrel_71", 0);
+    }
+    g_LinkIsHere = true;
+    Frames(1400);                                          // four of them in each
+    bool there = false;
+    for (auto& a : botw::g_Actors) there = there || (a.number == 71 && a.life);
+    Check(!there, "joined twice while Link isn't there: all of the list still counts");
 }
 
 static void AfterAMoon() {
@@ -312,5 +351,6 @@ int main() {
     Dropped();
     Chests();
     Ways();
+    JoinedTwice();
     return g_Fails != 0;
 }

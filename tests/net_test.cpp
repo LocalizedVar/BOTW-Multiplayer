@@ -613,7 +613,7 @@ static void Things() {
     Writer tag(Kind::Gone), ganon(Kind::Drop), cut(Kind::Mobs), many(Kind::Mobs);
     tag.Text("MainField_LinkTagAnd_5");
     ganon.U32(1).One(LiesAt("Enemy_Ganon", 1));
-    cut.U8(2).One(Mob{1, 1, 2, 3, 0, 5, 0, "Wait"});
+    cut.U8(2).One(Mob{1, 1, 2, 3, 0, 5, 0, 0, "Wait"});
     many.U8(255);
     Check(Refused(p, tag) && Refused(p, ganon) && Refused(p, cut) && Refused(p, many), "other flags, other actors and broken lists: sent away");
     {
@@ -769,7 +769,7 @@ static void Fights() {
     Until([&] { return See(b.client, "Zelda").placed && See(a.client, "Sidon").placed && See(a.client, "Impa").placed; });
     const uint32_t zelda = a.client.Number(), sidon = b.client.Number();
     const auto tell = [](Playing& who, float x, uint16_t life, uint8_t mine, const char* does = "Run") {
-        Mob m{42, x, 1, 2, 0.5f, life, mine, ""};
+        Mob m{42, x, 1, 2, 0.5f, life, mine, 0, ""};
         strcpy_s(m.does, does);
         who.client.Mobs(&m, 1);
     };

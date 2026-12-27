@@ -11,7 +11,7 @@ namespace {
 
 using namespace actors;
 constexpr uint64_t kSecond = base::kTicksPerSecond;
-constexpr unsigned kMost = 64;                             // of them near a player
+constexpr unsigned kMost = 96;                             // of them near a player, or that were near and are still there
 constexpr float kReach = 100;                              // metres: further away they sleep
 constexpr uint64_t kTellEvery = kSecond / 10;
 // Others tell of theirs ten times a second. After six times without a word it moves by itself again; that another player's game may have it takes the
@@ -76,7 +76,7 @@ Enemy* Find(uint32_t number, const char* name, int life) { // or a new one; null
     unused->number = number;
     unused->life = life;
     unused->whole = botw::ItemValue(name, "generalLife");
-    unused->hurt = !tough::Unhurt(life, unused->whole, g_Tougher);
+    unused->hurt = life != unused->whole;
     return unused;
 }
 
@@ -125,10 +125,10 @@ void Grow(Enemy& e, uintptr_t actor, const players::Seen* seen, unsigned others)
     const int want = tough::Life(e.whole, g_Tougher, near);
     if (want != e.life) *botw::LifeOf(actor) = e.life = want;
 }
-void GrowAsThere(Enemy& e, uintptr_t actor, int life) {    // likewise, in the game of its owner
-    if (e.hurt || !g_Tougher) return;
-    e.hurt = !tough::Unhurt(life, e.whole, g_Tougher);
-    if (!e.hurt) *botw::LifeOf(actor) = e.life = life;
+void TakeLife(Enemy& e, uintptr_t actor, const mp::Mob& there) {       // as it is in its owner's game
+    if (e.hurt || !there.life) return SetLife(e, actor, there.life);
+    *botw::LifeOf(actor) = e.life = there.life;            // here nobody has hit it: what they say is right, more or less
+    e.hurt = there.hurt != 0;
 }
 
 void Describe(mp::Mob& m, uintptr_t actor, const Enemy& e, bool ask) {
@@ -138,6 +138,7 @@ void Describe(mp::Mob& m, uintptr_t actor, const Enemy& e, bool ask) {
     m.turn = botw::TurnOf(at);
     m.life = static_cast<uint16_t>(e.life > 65535 ? 65535 : e.life);
     m.mine = ask;
+    m.hurt = e.hurt;
     mp::Copy(m.does, botw::AnimationOf(actor));
 }
 
@@ -146,7 +147,11 @@ bool Look(uintptr_t actor, uint32_t number, bool moves, const Spot& link, const 
           Enemy*& e, bool& ask) {
     const int* life = botw::LifeOf(actor);
     const float far = Of(actor).Far(link);
-    if (far > kReach * kReach || !life || *life <= 0) return false;
+    if (!life || *life <= 0) return false;
+    if (far > kReach * kReach) {                           // it sleeps, but whether it is hurt has to be known when it is near again
+        for (Enemy& k : g_Enemies) if (k.number == number) { k.there = true; k.follows = false; k.life = *life; g_Still[&k - g_Enemies] = 0; }
+        return false;
+    }
     e = Find(number, botw::NameOf(actor), *life);
     if (!e) return false;
     e->there = true;
@@ -163,7 +168,7 @@ bool Look(uintptr_t actor, uint32_t number, bool moves, const Spot& link, const 
     const bool ours = e->hit && now - e->hit < kOursAfterHit, follows = told.number && now - told.heard < kSilent && !ours;
     ask = ours;
     if (follows) {
-        if (told.news && (!e->hit || now - e->hit > kOwnLife)) { GrowAsThere(*e, actor, told.last.life); SetLife(*e, actor, told.last.life); }
+        if (told.news && (!e->hit || now - e->hit > kOwnLife)) TakeLife(*e, actor, told.last);
         if (moves) Follow(*e, actor, told, now);
         const Spot at = Of(actor);
         // Clearly nearer to this player: two thirds of the other's way and 3 metres less. Or it would go to and fro between two who stand side by side.

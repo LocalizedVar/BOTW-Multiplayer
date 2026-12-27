@@ -36,6 +36,7 @@ struct Events final : mp::WorldEvents {
         g_Rules = rules;
         mp::Lock l(g_Busy);
         g_News.Anew(sameWorld);
+        g_GoneOut = g_GoneIn;                              // all of it is told again now, and there is no room for it twice
         together::Joined();
         addons::Joined();
         if (!sameWorld) players::Follow(0);                // the numbers of the players begin anew, too

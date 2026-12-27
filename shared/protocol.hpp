@@ -10,7 +10,7 @@
 
 namespace mp {
 
-inline constexpr uint16_t kProtocol = 7;                   // raise it when a message changes
+inline constexpr uint16_t kProtocol = 8;                   // raise it when a message changes
 inline constexpr uint16_t kDefaultPort = 26190;
 inline constexpr uint32_t kMagic = 0x57544F42;             // "BOTW"
 inline constexpr size_t kMaxFrame = 16 * 1024;                  // kind and fields
@@ -134,6 +134,7 @@ struct Mob {                                               // an enemy that belo
     float x, y, z, turn;
     uint16_t life;
     uint8_t mine;                                          // 1: the player has just hit it or come nearer, and wants to have it
+    uint8_t hurt;                                          // 1: somebody has hit it. See TougherEnemies in server.cfg
     char does[kMaxThing];                                  // the animation it plays
 };
 struct Thing {                                             // that lies around and is not from the map
@@ -232,7 +233,7 @@ public:
     Writer& F32(float v) { return U32(std::bit_cast<uint32_t>(v)); }
     Writer& Bytes(const void* data, size_t n) { for (size_t i = 0; i < n; ++i) U8(static_cast<const uint8_t*>(data)[i]); return *this; }
     Writer& Where(const Place& p) { return Text(p.map).F32(p.x).F32(p.y).F32(p.z).F32(p.turn).U8(p.motion); }
-    Writer& One(const Mob& m) { return U32(m.number).F32(m.x).F32(m.y).F32(m.z).F32(m.turn).U16(m.life).U8(m.mine).Text(m.does); }
+    Writer& One(const Mob& m) { return U32(m.number).F32(m.x).F32(m.y).F32(m.z).F32(m.turn).U16(m.life).U8(m.mine).U8(m.hurt).Text(m.does); }
     Writer& One(const Thing& t) { return Where(t.at).Text(t.name).U32(t.life).U32(t.power).U32(t.powerBy); }
     Writer& Wears(const Look& l) {
         for (int i = 0; i < 6; ++i) Text(l.clothes[i]).U8(l.dye[i]);
@@ -278,7 +279,7 @@ public:
         return m_Ok && Fine(p);
     }
     bool One(Mob& m) {
-        m.number = U32(); m.x = F32(); m.y = F32(); m.z = F32(); m.turn = F32(); m.life = U16(); m.mine = U8();
+        m.number = U32(); m.x = F32(); m.y = F32(); m.z = F32(); m.turn = F32(); m.life = U16(); m.mine = U8(); m.hurt = U8();
         return Name(m.does) && names::Plain(m.does, kMaxThing) && m.number && Fine(m.x, m.y, m.z, m.turn);
     }
     bool One(Thing& t) {
