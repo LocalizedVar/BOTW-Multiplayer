@@ -90,6 +90,12 @@ bool Client::Mobs(const Mob* mobs, unsigned count) {
     }
     return Later(m);
 }
+bool Client::Waited(float hour) { Writer m(Kind::Time); return hour >= 0 && hour < 24 && Later(m.F32(hour)); }
+bool Client::Weather(uint8_t climate, uint8_t weather) {
+    Writer m(Kind::Weather);
+    return (climate < kMostClimates || climate == kNoClimate) && (weather < kWeathers || weather == kNatural) && Later(m.U8(climate).U8(weather));
+}
+bool Client::WarpTo(uint32_t whom) { Writer m(Kind::Warp); return Later(m.U32(whom)); }
 bool Client::NameOf(uint32_t number, char (&out)[kMaxName + 1]) {
     Lock l(m_Busy);
     const Other* o = Find(number);
@@ -377,7 +383,7 @@ bool Client::Take(Kind kind, Reader fields) {
             if (Other* o = Find(number); o && size <= kMaxPose) {
                 if (!size && o->placed && Equal(o->place, p) && !o->poseSize) return true;
                 o->place = p;
-                o->placed = true;
+                o->placed = p.map[0] != 0;
                 for (size_t i = 0; i < size; ++i) o->pose[i] = pose[i];
                 o->poseSize = static_cast<uint16_t>(size);
                 ++o->news;
@@ -392,6 +398,13 @@ bool Client::Take(Kind kind, Reader fields) {
             if (Other* o = Find(number)) { o->look = look; o->dressed = true; }
             return true;
         }
+        case Kind::Tag: {
+            const uint32_t number = fields.U32();
+            const uint8_t tag = fields.U8(), team = fields.U8();
+            Lock l(m_Busy);
+            if (Other* o = Find(number); o && fields.Ok()) { o->tag = tag; o->team = team; }
+            return true;
+        }
         case Kind::Opened: {
             char chest[kMaxChest], item[kMaxThing];
             const bool good = fields.Name(chest) && fields.Name(item);
@@ -400,6 +413,7 @@ bool Client::Take(Kind kind, Reader fields) {
             return true;
         }
         case Kind::Rules: case Kind::Claim: case Kind::Gone: case Kind::Mobs: case Kind::Hit: case Kind::Strike: case Kind::Drop: case Kind::Taken:
+        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp:
             return !setup.world || TakeWorld(kind, fields);
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);
         case Kind::SaveKept:
@@ -476,6 +490,19 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
             for (const auto& mine : m_Taken) if (mine.number == number) return true;       // we have it: the server only doesn't know yet
         }
         to.Dropped(number, who, theirs, t);
+    } else if (kind == Kind::RulesNow) {
+        const uint8_t rules = fields.U8();
+        if (fields.Ok()) to.RulesNow(rules);
+    } else if (kind == Kind::Time) {
+        const float hour = fields.F32();
+        const bool passed = fields.U8() != 0;
+        if (fields.Ok() && hour >= 0 && hour < 24) to.Time(hour, passed);
+    } else if (kind == Kind::Weather) {
+        const uint8_t climate = fields.U8(), weather = fields.U8();
+        if (fields.Ok()) to.Weather(climate, weather);
+    } else if (kind == Kind::Warp) {
+        Place place{};
+        if (fields.Where(place) && place.map[0]) to.Warp(place);
     } else {
         const uint32_t number = fields.U32(), who = fields.U32();
         if (!fields.Ok()) return true;

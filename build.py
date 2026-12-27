@@ -1,10 +1,11 @@
-"""python -I build.py [server] [linux] [mod] [dev]     without a name: server and mod
+"""python -I build.py [server] [linux] [mod] [dev] [sdk]     without a name: server and mod
 
 server  build/server/BOTW-Multiplayer-Server.exe (Visual C++)
 linux   build/BOTW-Multiplayer-Server-linux-x86_64.tar.gz and -arm64.tar.gz, made on any PC with zig: $ZIG, or in the PATH, or fetched by uv.
         Also build/linux/<machine>/tests, for tests/run.py on such a machine
 mod     build/mod/exefs, for the game (devkitA64 and the ModdingSDK: next to this folder, or where $BOTW_MODDING_SDK says)
 dev     build/dev/exefs, the same with the remote control for tests. Never give it to anyone
+sdk     build/BOTW-Multiplayer-ServerSDK.zip, for people who write plugins
 """
 import glob
 import io
@@ -14,15 +15,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ.get('BOTW_MODDING_SDK', os.path.join(HERE, '..', 'BOTW-ModdingSDK'))
-SDK_COMMIT = '2142845'                                     # raise it when the mod uses something newer
+SDK_COMMIT = 'e88062f'                                     # raise it when the mod uses something newer
 
 
-SERVER = ['server/server.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
+SERVER = ['server/server.cpp', 'server/together.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']
 TESTS = ['tests/net_test.cpp', 'client/client.cpp', 'client/network_pc.cpp', *SERVER]
+EXAMPLES = ['Welcome', 'HideAndSeek']                       # only the first comes with the server
 LINUX = {'x86_64': 'x86_64-linux-gnu.2.28', 'arm64': 'aarch64-linux-gnu.2.28'}     # runs with this glibc and later: Debian 10, Ubuntu 20.04, RHEL 8
 ZIG_VERSION = '0.17.1'
 
@@ -49,7 +52,7 @@ def server():
 
 
 def plugin(name, folder):
-    return visual_c([f'server/plugins_src/{name}/{name}.cpp'], os.path.join(folder, name + '.dll'), '/LD')
+    return visual_c([f'ServerSDK/examples/{name}.cpp'], os.path.join(folder, name + '.dll'), '/LD')
 
 
 def zig():
@@ -78,8 +81,8 @@ def linux():
             at = os.path.join(HERE, 'build', 'linux', machine)
             jobs += [ex.submit(linux_c, machine, ['server/main.cpp', *SERVER], os.path.join(at, 'BOTW-Multiplayer-Server')),
                      ex.submit(linux_c, machine, TESTS, os.path.join(at, 'tests', 'net_test'), '-Wno-missing-designated-field-initializers'),
-                     ex.submit(linux_c, machine, ['server/plugins_src/Welcome/Welcome.cpp'],
-                               os.path.join(at, 'tests', 'plugins', 'Welcome.so'), '-shared', '-fPIC')]
+                     *(ex.submit(linux_c, machine, [f'ServerSDK/examples/{name}.cpp'], os.path.join(at, 'tests', 'plugins', name + '.so'), '-shared', '-fPIC')
+                       for name in EXAMPLES)]
     if not all(j.result() for j in jobs):
         return False
     for machine in LINUX:
@@ -116,12 +119,19 @@ def mod(folder='mod', defines=()):
                      versions=sdk.VERSIONS)
 
 
+def sdk_zip():
+    with zipfile.ZipFile(os.path.join(HERE, 'build', 'BOTW-Multiplayer-ServerSDK.zip'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for name in ['README.md', 'plugin.h', 'build.py', *(f'examples/{e}.cpp' for e in EXAMPLES)]:
+            z.write(os.path.join(HERE, 'ServerSDK', name), 'ServerSDK/' + name)
+    return True
+
+
 def dev():
     return mod('dev', ['-DMOD_DEV=1'])
 
 
 if __name__ == '__main__':
-    parts = {'server': server, 'linux': linux, 'mod': mod, 'dev': dev}
+    parts = {'server': server, 'linux': linux, 'mod': mod, 'dev': dev, 'sdk': sdk_zip}
     for name in sys.argv[1:] or ['server', 'mod']:
         ok = parts[name]() if name in parts else sys.exit(__doc__)
         print(name, 'built' if ok else 'FAILED')

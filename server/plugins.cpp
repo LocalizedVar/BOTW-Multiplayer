@@ -8,7 +8,7 @@
 #include <dlfcn.h>
 #endif
 #include "config.hpp"
-#include "plugin.h"
+#include "../ServerSDK/plugin.h"
 
 namespace mp {
 namespace {
@@ -81,7 +81,24 @@ void Say(uint32_t player, const char* text) { g_Server->Say(player, text); }
 void Kick(uint32_t player, const char* why) { g_Server->Kick(player, why); }
 void SendTo(uint32_t player, const char* channel, const void* data, uint32_t size) { g_Server->Send(player, channel, data, size); }
 
-const MpServer kServer = {MP_PLUGIN_API, Log, Setting, Folder, Players, PlayerName, PlayerPlace, Say, Kick, SendTo};
+void ShowName(uint32_t of, uint32_t to, int shown) { g_Server->ShowName(of, to, shown != 0); }
+void LetFind(uint32_t of, uint32_t to, int may) { g_Server->LetFind(of, to, may != 0); }
+int Warp(uint32_t player, const MpPlace* to) {
+    Place p{};
+    memcpy(p.map, to->map, sizeof(p.map) - 1);
+    p.x = to->x; p.y = to->y; p.z = to->z; p.turn = to->turn;
+    return g_Server->Warp(player, p);
+}
+void SetTeam(uint32_t player, int team) { if (team >= 0 && team <= MP_MOST_TEAMS) g_Server->SetTeam(player, static_cast<uint8_t>(team)); }
+int Team(uint32_t player) { return g_Server->TeamOf(player); }
+float Hour() { return static_cast<float>(g_Server->Hour()); }
+void SetHour(float hour, int passed) { g_Server->SetHour(static_cast<double>(hour), passed != 0); }
+void SetWeather(int weather) { g_Server->SetWeather(weather >= 0 && weather < kWeathers ? static_cast<uint8_t>(weather) : kNatural); }
+int SetRule(const char* name, int on) { return g_Server->SetRule(name, on != 0); }
+static_assert(MP_RAIN_IN_THE_SUN == kWeathers - 1);
+
+const MpServer kServer = {MP_PLUGIN_API, Log, Setting, Folder, Players, PlayerName, PlayerPlace, Say, Kick, SendTo,
+                          ShowName, LetFind, Warp, SetTeam, Team, Hour, SetHour, SetWeather, SetRule};
 
 }  // namespace
 
@@ -145,6 +162,18 @@ void Plugins::Message(uint32_t n, const char* channel, const uint8_t* data, size
 }
 bool Plugins::Opened(uint32_t n, const char* chest, const char* item) {
     for (const auto& p : m_All) if (p->does.opened && !p->does.opened(n, chest, item)) return false;
+    return true;
+}
+bool Plugins::Waiting(uint32_t n, float hour) {
+    for (const auto& p : m_All) if (p->does.waiting && !p->does.waiting(n, hour)) return false;
+    return true;
+}
+bool Plugins::Warping(uint32_t n, uint32_t to) {
+    for (const auto& p : m_All) if (p->does.warping && !p->does.warping(n, to)) return false;
+    return true;
+}
+bool Plugins::Hurting(uint32_t n, uint32_t whom, uint32_t quarters) {
+    for (const auto& p : m_All) if (p->does.hurting && !p->does.hurting(n, whom, quarters)) return false;
     return true;
 }
 bool Plugins::Saving(uint32_t n, const std::string& file, const std::string& content) {

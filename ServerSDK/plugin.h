@@ -1,5 +1,5 @@
 #pragma once
-/* A server plugin: a DLL in the folder "plugins", on Linux a .so. This file is all it needs.
+/* The ServerSDK of BOTW-Multiplayer. A server plugin is a DLL in the folder "plugins", on Linux a .so. This file is all it needs.
  *
  *   plugins/Welcome.dll           the plugin (Linux: Welcome.so)
  *   plugins/Welcome/config.cfg    its own settings, made by itself: see `setting`
@@ -14,11 +14,13 @@
  *
  * Everything runs on the server's one thread, one call after the other: be quick, and don't call `server` from a thread of your own.
  * If `server->api` is lower than MP_PLUGIN_API, the server is older than this file: don't set what it doesn't know.
+ * A player is a number, never used again after they have left. In `players`, `say` and so on 0 is everyone, where it says so.
  * Plain C on purpose, so that a plugin may be made with any compiler or language. Texts are UTF-8 and valid until the call returns.
  */
 #include <stdint.h>
 
-#define MP_PLUGIN_API 2                                     /* 2: `opened` */
+#define MP_PLUGIN_API 3                                     /* 2: `opened`. 3: what is marked with "since 3" */
+#define MP_MOST_TEAMS 8
 #ifdef _WIN32
 #define MP_PLUGIN_VISIBLE __declspec(dllexport)
 #else
@@ -31,6 +33,10 @@
 #endif
 
 typedef struct MpPlace { char map[32]; float x, y, z, turn; uint8_t motion; } MpPlace;
+
+enum {                                                      /* for set_weather; anything else: what the game wants */
+    MP_NATURAL_WEATHER = -1, MP_CLEAR, MP_CLOUDY, MP_RAIN, MP_HEAVY_RAIN, MP_SNOW, MP_HEAVY_SNOW, MP_THUNDER, MP_THUNDER_AND_RAIN, MP_RAIN_IN_THE_SUN
+};
 
 typedef struct MpServer {                                   /* what a plugin can do; `self` is the first field of MpPlugin */
     uint32_t api;                                           /* MP_PLUGIN_API of the server. New functions only come at the end */
@@ -45,6 +51,25 @@ typedef struct MpServer {                                   /* what a plugin can
     void (*kick)(uint32_t player, const char* why);
     /* to a mod on the player's side; 0: everyone. At most 16000 bytes */
     void (*send)(uint32_t player, const char* channel, const void* data, uint32_t size);
+
+    /* All of the following since 3. First: what one player gets to know of another. In both numbers 0 is everyone who is here now;
+     * whoever joins later sees everything, and is seen, until it is said again: do that in `joined`. */
+    void (*show_name)(uint32_t of, uint32_t to, int shown); /* above their head. Without effect while the rule NameTags is off */
+    /* where they are, when they aren't near. 0 also means that nobody can go to them. Without effect while the rule FindPlayers is off */
+    void (*let_find)(uint32_t of, uint32_t to, int may);
+    /* takes them there, with x, y, z on the map they are on: another map isn't possible. 0: they aren't in the world yet. No answer comes
+     * whether it worked: it doesn't in a cutscene, for example. See `player_place` a few seconds later */
+    int (*warp)(uint32_t player, const MpPlace* to);
+    /* 1 to MP_MOST_TEAMS, each has its colour; 0: none. Players of one team can't hurt each other, unless the rule FriendlyFire is on */
+    void (*set_team)(uint32_t player, int team);
+    int (*team)(uint32_t player);
+    float (*hour)(void);                                    /* 13.5 is half past one. An hour takes a minute */
+    /* passed: 1 = as if everyone had waited until then, so that a day ends at midnight; 0 = only the clock. To stop it, set it again and again */
+    void (*set_hour)(float hour, int passed);
+    void (*set_weather)(int weather);                       /* for everyone, everywhere; see above */
+    /* "PvP", "PvPSlowTime", "FriendlyFire", "NameTags", "FindPlayers", "WarpToPlayers", "SharedTime", "SharedWeather": as in server.cfg, until the
+     * server ends. 0: there is no such one, or it can't change while playing */
+    int (*set_rule)(const char* name, int on);
 } MpServer;
 
 typedef struct MpPlugin {                                   /* what a plugin wants to hear; leave the rest 0 */
@@ -62,6 +87,12 @@ typedef struct MpPlugin {                                   /* what a plugin wan
     int (*saving)(uint32_t player, const char* file, const void* data, uint32_t size);
     /* since 2. A chest nobody had opened before. 0: it isn't opened for the others */
     int (*opened)(uint32_t player, const char* chest, const char* item);
+    /* since 3. They have waited until this hour, at a fire or in bed. 0: the time stays as it was, for them too */
+    int (*waiting)(uint32_t player, float hour);
+    /* since 3. They want to go to this other player, and could. 0: they don't */
+    int (*warping)(uint32_t player, uint32_t to);
+    /* since 3. A blow or an arrow has reached another player, never one of the same team without FriendlyFire. 0: it does nothing. Only with PvP */
+    int (*hurting)(uint32_t player, uint32_t whom, uint32_t quarter_hearts);
 } MpPlugin;
 
 typedef int (*MpPluginLoadFunction)(const MpServer* server, MpPlugin* plugin);

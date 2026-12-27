@@ -6,8 +6,9 @@
 #include <filesystem>
 #include <functional>
 #include <map>
-#include <random>
 #include <memory>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 #include "../shared/protocol.hpp"
@@ -21,7 +22,9 @@ struct ServerSetup {
     uint16_t port = kDefaultPort;                          // 0: any free one, see Port()
     // What these mean is said where server.cfg is written: main.cpp.
     size_t mostPlayers = 16;
-    bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false;
+    bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false, friendlyFire = false;
+    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true;
+    double hour = 8;                                       // when the server starts
     std::filesystem::path players = "players";             // the saves; only used without allowClientSaves
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
     unsigned helloMs = 10000, silenceMs = 30000;           // time to get in, and to say anything afterwards
@@ -37,6 +40,9 @@ public:
     virtual bool Moved(uint32_t, const Place&) { return true; }
     virtual void Message(uint32_t, const char* /*channel*/, const uint8_t*, size_t) {}
     virtual bool Opened(uint32_t, const char* /*chest*/, const char* /*item*/) { return true; }       // false: it isn't shared
+    virtual bool Waiting(uint32_t, float /*hour*/) { return true; }                    // false: the time stays as it was, for them too
+    virtual bool Warping(uint32_t, uint32_t /*to*/) { return true; }
+    virtual bool Hurting(uint32_t, uint32_t /*whom*/, uint32_t /*quarters*/) { return true; }
     virtual bool Saving(uint32_t, const std::string& /*file*/, const std::string& /*content*/) { return true; }
 };
 
@@ -58,9 +64,37 @@ public:
     void Say(uint32_t player, const std::string& text);    // 0: everyone
     void Kick(uint32_t player, const std::string& why);
     void Send(uint32_t player, const char* channel, const void* data, size_t size);        // 0: everyone
+    // Together.cpp. In the first two 0 is everyone who is here now: later ones have to be told of anew.
+    void ShowName(uint32_t of, uint32_t to, bool shown);
+    void LetFind(uint32_t of, uint32_t to, bool may);
+    void SetTeam(uint32_t player, uint8_t team);           // 0: none
+    uint8_t TeamOf(uint32_t player) const;
+    bool SetRule(const std::string& name, bool on);        // as in server.cfg. False: there is no such one, or it can't change while playing
+    bool Warp(uint32_t player, const Place& to);           // only on the map they are on; it is their game that knows whether it can
+    double Hour() const;
+    void SetHour(double hour, bool passed);                // passed: a day ends at midnight, as if they had waited
+    void SetWeather(uint8_t weather);                      // for all, everywhere; kNatural: as the game wants
 
 private:
     struct Peer;
+    using Hidden = std::set<std::pair<uint32_t, uint32_t>>;                // of, to
+    static bool IsIn(const std::unique_ptr<Peer>& p);
+    uint8_t TagOf(const Peer& of, const Peer& to) const;
+    void SendTag(const Peer& of, Peer& to);
+    void SendTags();
+    void SendPlace(const Peer& of, Peer& to);
+    void Hide(Hidden& what, uint32_t of, uint32_t to, bool shown);
+    uint8_t RuleBits() const;
+    void SendTime(uint32_t to, bool passed);
+    void TellTime();
+    void SendWeather(uint32_t to, uint8_t climate, uint8_t weather);
+    void LeaveClimate(Peer& p);
+    void WeatherAnew();
+    void Introduce(Peer& p);                               // to the others, and the others to it
+    void ForgetPlayer(Peer& p);
+    bool TakeWarp(Peer& p, Reader& fields);
+    bool TakeTime(Peer& p, Reader& fields);
+    bool TakeWeather(Peer& p, Reader& fields);
     void Accept();
     bool Read(Peer& p);                                    // false: hang up
     bool Take(Peer& p, Kind kind, Reader fields);
@@ -111,6 +145,12 @@ private:
     const uint32_t m_World = std::random_device{}();       // m_Loose isn't kept: after a new start its numbers begin again
     uint32_t m_NextLoose = 1;
     uint64_t m_Forgot = 0;
+    Hidden m_NoName, m_NoPlace;
+    double m_Hour;                                         // at m_HourAt
+    uint64_t m_HourAt, m_TimeTold = 0;
+    uint8_t m_Weather = kNatural;                          // for all, from an addon
+    struct ClimateNow { uint32_t who; uint8_t weather; };
+    std::map<uint8_t, ClimateNow> m_Climates;              // where someone is, and whose game says what the weather is there
     std::map<std::string, Wrong> m_Wrong;                  // passwords, by address
 };
 

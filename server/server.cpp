@@ -6,6 +6,7 @@
 #include <sstream>
 #include "config.hpp"
 #include "known.hpp"
+#include "peer.hpp"
 #include "../shared/sockets.hpp"
 
 namespace mp {
@@ -30,6 +31,8 @@ constexpr int kMostNew = 10;                               // new players from o
 constexpr uint64_t kNewMs = 60 * 60000;
 constexpr size_t kMostKnocking = 8;                        // connections from one address that aren't in yet
 
+}  // namespace
+
 uint64_t Now() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
@@ -45,36 +48,10 @@ bool SameName(const std::string& a, const std::string& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](char x, char y) { return small(x) == small(y); });
 }
 
-}  // namespace
-
-struct Server::Peer {
-    sockets::Socket socket;
-    std::string from, player;
-    uint32_t number = 0;                                   // 0: isn't in yet
-    enum { kHello, kPassword, kIn } step = kHello;
-    Account account{};                                     // while it logs in
-    bool known = false;
-    uint8_t nonce[kNonce] = {};
-    bool placed = false;
-    Place place{};
-    std::string pose;
-    bool dressed = false;
-    Look look{};
-    std::map<uint32_t, uint64_t> struck;                   // whom it has hurt, and when last
-    SaveFiles toSend, arriving;
-    std::string file;                                      // of `arriving`, the one that is coming
-    size_t sent = 0, fileSize = 0, arrived = 0;
-    uint32_t files = 0;                                    // sent
-    bool sending = false;
-    uint64_t since, heard;
-    Inbox in;
-    std::string out;                                       // not sent yet
-    bool leaving = false;                                  // hang up once `out` is empty
-    ~Peer() { sockets::Close(socket); }
-};
-
 Server::Server(ServerSetup setup) : m_Setup(std::move(setup)), m_Accounts(m_Setup.players), m_Listener(static_cast<uintptr_t>(sockets::kNone)) {
     sockets::Begin();
+    m_Hour = m_Setup.hour;
+    m_HourAt = Now();
 }
 
 Server::~Server() {
@@ -153,6 +130,7 @@ void Server::Accept() {
 
 void Server::Step(int waitMs) {
     Forget();
+    TellTime();
     for (const auto& p : m_Peers) if (p->sending) MoreOfTheSave(*p);
     std::vector<sockets::Watched> all{{static_cast<sockets::Socket>(m_Listener), POLLIN, 0}};
     for (const auto& p : m_Peers) all.push_back({p->socket, static_cast<short>(p->out.empty() ? POLLIN : POLLIN | POLLOUT), 0});
@@ -170,6 +148,7 @@ void Server::Step(int waitMs) {
         m_Setup.say((p.number ? "#" + std::to_string(p.number) + " " + p.player : p.from) + " " + why);
         if (p.number) {
             m_Events->Left(p.number);                      // while its name can still be asked for
+            ForgetPlayer(p);
             Writer m(Kind::Left);
             m.U32(p.number);
             SendAll(0, m, &p);
@@ -226,11 +205,7 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
             p.place = at;
             p.placed = true;
             p.pose.assign(reinterpret_cast<const char*>(pose), size);
-            Writer whole(Kind::There), place(Kind::There);
-            whole.U32(p.number).Where(at).Bytes(pose, size);
-            place.U32(p.number).Where(at);
-            for (const auto& o : m_Peers)
-                if (o && o->number && !o->leaving && o.get() != &p) Send(*o, o->placed && InSight(o->place, at) ? whole : place);
+            for (const auto& o : m_Peers) if (IsIn(o) && o.get() != &p) SendPlace(p, *o);
             return true;
         }
         case Kind::Look: {
@@ -249,6 +224,9 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
         case Kind::Strike: return TakeStrike(p, fields);
         case Kind::Drop: return TakeDrop(p, fields);
         case Kind::Taken: return TakeTaken(p, fields);
+        case Kind::Warp: return TakeWarp(p, fields);
+        case Kind::Time: return TakeTime(p, fields);
+        case Kind::Weather: return TakeWeather(p, fields);
         case Kind::Addon: {
             char channel[kMaxText + 1];
             fields.Text(channel);
@@ -339,7 +317,7 @@ bool Server::LetIn(Peer& p) {
     welcome.U32(p.number).U8(m_Setup.allowClientSaves).Text(m_Setup.name.c_str()).Text(("Joined " + m_Setup.name + " as " + p.player).c_str());
     Send(p, welcome);
     Writer rules(Kind::Rules);
-    rules.U8(static_cast<uint8_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0))).U32(m_World);
+    rules.U8(RuleBits()).U32(m_World);
     Send(p, rules);
     if (!m_Setup.allowClientSaves) { p.toSend = m_Accounts.Load(p.player); p.sending = true; }
     Writer joined(Kind::Joined);
@@ -355,11 +333,8 @@ bool Server::LetIn(Peer& p) {
             look.U32(other->number).Wears(other->look);
             Send(p, look);
         }
-        if (!other->placed) continue;
-        Writer there(Kind::There);
-        there.U32(other->number).Where(other->place).Bytes(other->pose.data(), other->pose.size());
-        Send(p, there);
     }
+    Introduce(p);
     // Not those they have opened themself: with an older save these are closed again, and what is in them is theirs.
     for (const auto& [name, chest] : m_Chests) if (!SameName(chest.who, p.player)) SendChest(p, name);
     for (const auto& [name, when] : m_Gone) {
@@ -525,6 +500,8 @@ bool Server::TakeStrike(Peer& p, Reader& fields) {
     std::erase_if(p.struck, [&](const auto& s) { return now - s.second >= kStrikeMs; });
     if (p.struck.contains(whom) || p.struck.size() >= kMostStruck) return true;
     p.struck[whom] = now;
+    if (p.team && p.team == o->team && !m_Setup.friendlyFire) return true;
+    if (!m_Events->Hurting(p.number, whom, static_cast<uint32_t>(hurt)) || p.leaving || o->leaving) return true;
     Writer m(Kind::Strike);
     m.U32(p.number).U16(static_cast<uint16_t>(hurt)).U8(down != 0);
     Send(*o, m);

@@ -77,6 +77,14 @@ int main(int argc, char** argv) {
         "With PvP, while another player is near:\n"
         "true:  flurry rush and slow time while aiming a bow in the air work as usual, for the one who does it.\n"
         "false: they don't.");
+    setup.friendlyFire = config.Yes("FriendlyFire", false, "With PvP: true: players of the same team can hurt each other, too. Teams are made by plugins.");
+    setup.nameTags = config.Yes("NameTags", true, "true: the players' names are shown above their heads.");
+    setup.findPlayers = config.Yes("FindPlayers", true, "true: the console shows where the others are, however far away.");
+    setup.warpToPlayers = config.Yes("WarpToPlayers", true, "With FindPlayers: true: players can go to each other at once, from the console.");
+    setup.sharedTime = config.Yes("SharedTime", true,
+        "true:  it is the same time of day for everyone. Who waits at a fire or sleeps does so for all.\n"
+        "false: everyone has their own.");
+    setup.sharedWeather = config.Yes("SharedWeather", true, "true: players in the same part of the world have the same weather.");
     setup.players = home / "players";
     setup.chests = home / "chests.txt";
     for (const std::string& line : config.Complaints()) Say("server.cfg: " + line);
@@ -91,7 +99,8 @@ int main(int argc, char** argv) {
         Say(setup.name + " is listening on " + setup.address + ":" + std::to_string(server.Port()) + ". Ctrl+C ends it.");
         Say(std::string("Saves: ") + (setup.allowClientSaves ? "the players' own" : "kept here") +
             ". Chests: " + (setup.sharedProgression ? "everyone gets what is in them" : "one gets what is in them") +
-            ". World: " + (setup.sharedWorld ? "shared" : "everyone's own") + ". PvP: " + (setup.pvp ? "on" : "off"));
+            ". World: " + (setup.sharedWorld ? "shared" : "everyone's own") + ". PvP: " + (setup.pvp ? "on" : "off") +
+            ". Time: " + (setup.sharedTime ? "shared" : "everyone's own") + ". Weather: " + (setup.sharedWeather ? "shared" : "everyone's own"));
         auto last = std::chrono::steady_clock::now();
         while (!g_Stop) {
             server.Step(50);

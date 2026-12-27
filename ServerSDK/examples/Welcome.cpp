@@ -1,6 +1,6 @@
 // The example plugin: greets who comes, and tells the others.
 #include <string>
-#include "../../plugin.h"
+#include "../plugin.h"
 
 static const MpServer* g_Server;
 static MpPlugin* g_Me;

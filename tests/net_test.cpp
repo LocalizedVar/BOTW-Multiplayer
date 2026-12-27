@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include "../mod/clock_right.hpp"
 #include "../mod/news.hpp"
 #include "../shared/sockets.hpp"
 #include "../client/client.hpp"
@@ -14,6 +15,7 @@
 #include "../server/server.hpp"
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <vector>
 #undef near    // of the Windows headers
@@ -21,7 +23,8 @@
 
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
-static const char *const kWelcome = "Welcome.dll", *const kBroken = "Broken.dll", *const kCantLoad = "plugin Broken: Windows can't load it";
+static const char *const kWelcome = "Welcome.dll", *const kBroken = "Broken.dll", *const kHide = "HideAndSeek.dll",
+                  *const kCantLoad = "plugin Broken: Windows can't load it";
 #else
 #include <unistd.h>
 static int GetCurrentProcessId() { return getpid(); }
@@ -30,7 +33,8 @@ static void strcpy_s(char (&to)[N], const char* from) {
     snprintf(to, N, "%s", from);
 }
 #define sprintf_s snprintf
-static const char *const kWelcome = "Welcome.so", *const kBroken = "Broken.so", *const kCantLoad = "plugin Broken: Linux can't load it";
+static const char *const kWelcome = "Welcome.so", *const kBroken = "Broken.so", *const kHide = "HideAndSeek.so",
+                  *const kCantLoad = "plugin Broken: Linux can't load it";
 #endif
 using namespace mp;
 namespace net = mp::network;
@@ -79,6 +83,7 @@ struct Running {    // a server on its own thread
         thread = std::thread([this] {
             while (!stop) {
                 server->Step(20);
+                if (plugins) plugins->Tick(20);
                 players = server->Players();
             }
         });
@@ -173,6 +178,14 @@ struct Playing final : WorldEvents {    // a client on its own thread
         if (t.power) Note("power %u %u;", t.power, t.powerBy);
     }
     void Taken(uint32_t number, uint32_t who) override { Note("taken %u by %u;", number, who); }
+    std::atomic<float> hour{-1};
+    void RulesNow(uint8_t r) override { Note("now %d;", r); }
+    void Time(float h, bool passed) override {
+        hour = h;
+        Note("time %d %d;", static_cast<int>(h), passed);
+    }
+    void Weather(uint8_t climate, uint8_t weather) override { Note("weather %d %d;", climate, weather); }
+    void Warp(const Place& to) override { Note("warp %s %.0f;", to.map, to.x); }
 };
 
 template <class F>
@@ -465,7 +478,7 @@ static void Things() {
     const uint16_t p = s.server->Port();
     Playing a(p, "Zelda"), b(p, "Sidon");
     Until([&] { return a.Heard("rules") && b.Heard("rules"); });
-    Check(a.Heard("rules 5 "), "the rules are told");
+    Check(a.Heard("rules 29 "), "the rules are told");
     a.client.Gone(axe);
     a.client.Gone("IsGet_Obj_1");
     Check(Until([&] { return b.Heard(axe); }) && !a.Heard("gone"), "what one takes is gone for the others");
@@ -541,7 +554,7 @@ static void Things() {
         c.client.Claim(chest);
         Until([&] { return c.Heard("claim"); });
         net::Sleep(100);
-        Check(c.Heard("rules 0 ") && !d.Heard("gone") && !d.Heard("drop") && !d.Heard("hit") && !d.Heard("struck"),
+        Check(c.Heard("rules 24 ") && !d.Heard("gone") && !d.Heard("drop") && !d.Heard("hit") && !d.Heard("struck"),
               "without SharedWorld and PvP nothing of it reaches the others");
     }
 }
@@ -604,7 +617,7 @@ static void Lost() {
     Check(a.client.Gone(axe) && !b.Heard("gone"), "what happens now can't be told");
     cable.pulled = false;
     Check(Until([&] { return b.Heard("taken 1 by") && b.Heard(axe); }), "it is told as soon as the server is there again");
-    Check(Until([&] { return a.Heard("rules 5 same;") && a.Times("drop 2 of") == 2; }) && a.Times("drop 1 of") == 1,
+    Check(Until([&] { return a.Heard("rules 29 same;") && a.Times("drop 2 of") == 2; }) && a.Times("drop 1 of") == 1,
           "all that lies around is listed again, but not what we have taken meanwhile");
     cable.pulled = true;
     Until([&] { return a.client.Now() != State::Online; });
@@ -616,7 +629,7 @@ static void Lost() {
     b.client.Drop(4, Lying("Item_Fruit_D", 5));
     Until([&] { return b.Heard("Item_Fruit_D"); });
     cable.pulled = false;
-    Check(Until([&] { return a.Times("rules 5 new;") == 2 && a.Heard("Item_Fruit_D"); }), "after a new start of the server the numbers mean other things");
+    Check(Until([&] { return a.Times("rules 29 new;") == 2 && a.Heard("Item_Fruit_D"); }), "after a new start of the server the numbers mean other things");
     net::Sleep(150);
     Check(!b.Heard("taken 2 by"), "so nothing is taken that only has the same number");
 
@@ -725,6 +738,197 @@ static void Fights() {
     a.client.Strike(999, 1, false);
     net::Sleep(200);
     Check(a.Times("struck") <= 5 && s.players == 3, "nor faster, nor from far away");
+}
+
+// ---- together --------------------------------------------------------------
+
+struct Host final : Events {    // does what a test asks for on the server's thread, as a plugin would
+    std::mutex lock;
+    std::function<void()> job;
+    std::atomic<bool> mayWait{true}, mayWarp{true}, mayHurt{true};
+    void Message(uint32_t, const char*, const uint8_t*, size_t) override {
+        std::lock_guard g(lock);
+        if (job) job();
+        job = nullptr;
+    }
+    bool Waiting(uint32_t, float) override { return mayWait; }
+    bool Warping(uint32_t, uint32_t) override { return mayWarp; }
+    bool Hurting(uint32_t, uint32_t, uint32_t) override { return mayHurt; }
+    void Do(Playing& with, std::function<void()> f) {
+        {
+            std::lock_guard g(lock);
+            job = std::move(f);
+        }
+        with.client.SendAddon("do", "", 0);
+        Until([&] {
+            std::lock_guard g(lock);
+            return !job;
+        });
+    }
+};
+static void Names() {
+    Host host;
+    Running s(Running::Usual(0, 10000, 30000, 64), {}, &host);
+    const uint16_t p = s.server->Port();
+    Playing a(p, "Zelda"), b(p, "Sidon"), c(p, "Impa");
+    Until([&] { return a.Heard("rules") && b.Heard("rules") && c.Heard("rules"); });
+    a.client.At(At("MainField", 0));
+    b.client.At(At("MainField", 1000));
+    c.client.At(At("MainField", 20));
+    constexpr uint8_t kAll = kTagName | kTagFind | kTagWarp;
+    const uint32_t zelda = a.client.Number(), sidon = b.client.Number(), impa = c.client.Number();
+    Check(Until([&] { return See(a.client, "Sidon").tag == kAll && See(b.client, "Zelda").placed && See(a.client, "Impa").placed; }),
+          "usually everyone sees names, and where the others are");
+    a.client.WarpTo(sidon);
+    Check(Until([&] { return a.Heard("warp MainField 1000;") && b.Shown("Zelda comes to you"); }), "one can go to another, who is told");
+    a.client.WarpTo(sidon);
+    net::Sleep(200);
+    Check(a.Times("warp") == 1, "but not all the time");
+    Server& server = *s.server;
+    host.Do(a, [&] { server.ShowName(sidon, zelda, false); });
+    Check(Until([&] { return See(a.client, "Sidon").tag == (kTagFind | kTagWarp); }) && See(c.client, "Sidon").tag == kAll, "a name hidden from one player");
+    host.Do(a, [&] { server.LetFind(sidon, 0, false); });
+    Check(Until([&] { return !See(a.client, "Sidon").placed && !See(c.client, "Sidon").placed; }) && See(b.client, "Zelda").placed,
+          "who can't be found has no place for the others");
+    b.client.At(At("MainField", 900));
+    net::Sleep(200);
+    Check(!See(a.client, "Sidon").placed, "also when they move");
+    c.client.WarpTo(sidon);
+    Check(Until([&] { return c.Shown("You can't go to Sidon"); }) && !c.Heard("warp"), "nor can one go to them");
+    b.client.At(At("MainField", 100));
+    Check(Until([&] { return See(a.client, "Sidon").place.x == 100; }), "but when they come near they are seen");
+    b.client.At(At("MainField", 1000));
+    Check(Until([&] { return !See(a.client, "Sidon").placed; }), "and not any more when they go");
+    {
+        Playing late(p, "Mipha");
+        Check(Until([&] { return See(late.client, "Sidon").tag == kAll; }), "who comes later has to be told of anew");
+    }
+    host.Do(a, [&] { server.LetFind(0, 0, true); server.ShowName(0, 0, true); });
+    Check(Until([&] { return See(a.client, "Sidon").tag == kAll && See(a.client, "Sidon").placed; }), "all back to usual");
+    host.Do(a, [&] { server.SetRule("nametags", false); server.SetRule("WarpToPlayers", false); });
+    Check(Until([&] { return See(a.client, "Impa").tag == kTagFind && See(b.client, "Zelda").tag == kTagFind; }),
+          "no names, no warping: rules change while playing");
+    bool sharedWorld = true;
+    host.Do(a, [&] { sharedWorld = server.SetRule("SharedWorld", false); server.SetRule("NameTags", true); server.SetRule("WarpToPlayers", true); });
+    Check(!sharedWorld, "but not every rule can");
+    net::Sleep(3000);
+    Place shrine = At("CDungeon/Dungeon012", 5), air = At("MainField", 20);
+    air.motion = kInTheAir;
+    c.client.At(shrine);
+    Until([&] { return !strcmp(See(a.client, "Impa").place.map, shrine.map); });
+    a.client.WarpTo(impa);
+    Check(Until([&] { return a.Shown("aren't in the same place"); }), "not into a shrine from outside");
+    net::Sleep(3000);
+    c.client.At(air);
+    Until([&] { return See(a.client, "Impa").place.motion == kInTheAir; });
+    a.client.WarpTo(impa);
+    Check(Until([&] { return a.Shown("Impa is in the air"); }) && a.Times("warp") == 1, "nor to someone who is falling");
+    // Teams.
+    b.client.At(At("MainField", 5));
+    c.client.At(At("MainField", 10));
+    host.Do(a, [&] { server.SetTeam(zelda, 2); server.SetTeam(sidon, 2); server.SetTeam(impa, 3); });
+    Check(Until([&] { return See(a.client, "Sidon").team == 2 && See(b.client, "Impa").team == 3 && See(b.client, "Impa").place.x == 10; }),
+          "everyone knows the teams");
+    Until([&] { return See(c.client, "Sidon").place.x == 5; });
+    a.client.Strike(sidon, 4, false);
+    a.client.Strike(impa, 4, false);
+    Check(Until([&] { return c.Heard("struck"); }) && !b.Heard("struck"), "a blow hurts the other team, not one's own");
+    host.Do(a, [&] { server.SetRule("FriendlyFire", true); });
+    net::Sleep(200);
+    a.client.Strike(sidon, 4, false);
+    Check(Until([&] { return b.Heard("struck"); }), "unless the server wants it");
+    host.mayHurt = false;
+    net::Sleep(200);
+    a.client.Strike(impa, 4, false);
+    net::Sleep(200);
+    Check(c.Times("struck") == 1, "a plugin can turn a blow down");
+}
+
+static void TimeAndWeather() {
+    using namespace clock_right;
+    Check(What(12, 12.05f, false) == kFine && What(12, 11.95f, false) == kFine && What(0.02f, 23.98f, false) == kFine,
+          "a clock that is nearly right is left alone");
+    Check(What(12, 14, false) == kSet && What(14, 12, false) == kSet && What(1, 23, false) == kSet, "else it is set, without a new day when it goes back");
+    Check(What(23, 1, false) == kPass && What(22, 5, true) == kPass && What(12, 21, true) == kPass, "a day ends when midnight is passed");
+    Check(What(5.02f, 5, true) == kFine && What(-1, 5, true) == kFine && Later(23.5f, 1) == 0.5f, "but not twice, and not without a clock");
+
+    Host host;
+    ServerSetup setup = Running::Usual(0, 10000, 30000, 64);
+    setup.hour = 22.5;
+    Running s(setup, {}, &host);
+    const uint16_t p = s.server->Port();
+    Playing a(p, "Zelda"), b(p, "Sidon"), c(p, "Impa");
+    Check(Until([&] { return a.Heard("time 22 0;") && b.Heard("time 22 0;") && c.Heard("time 22 0;"); }), "who comes is told the time");
+    a.client.Waited(5);
+    Check(Until([&] { return b.Heard("time 5 1;") && a.Heard("time 5 0;") && b.Shown("Zelda has waited until 5:00"); }),
+          "one waits, and it is morning for all");
+    Check(!a.Shown("has waited"), "without telling themself");
+    a.client.Waited(12);
+    Check(Until([&] { return a.Times("time 5 0;") == 2; }) && !b.Heard("time 12"), "not again and again");
+    host.mayWait = false;
+    c.client.Waited(12);
+    Check(Until([&] { return c.Heard("time 5 0;"); }) && !b.Heard("time 12"), "a plugin can keep the time as it is");
+    Server& server = *s.server;
+    host.Do(a, [&] { server.SetHour(18, false); });
+    Check(Until([&] { return a.Heard("time 18 0;") && b.Heard("time 18 0;"); }), "or set it");
+
+    a.client.Weather(3, 0);
+    Until([&] { return a.client.Pongs() > 0; });
+    net::Sleep(100);
+    b.client.Weather(3, kNatural);
+    Check(Until([&] { return b.Heard("weather 3 0;"); }), "who comes into a region gets the weather that is there");
+    c.client.Weather(4, kNatural);
+    c.client.Weather(4, 2);
+    b.client.Weather(3, 5);
+    a.client.Weather(3, 7);
+    Check(Until([&] { return b.Heard("weather 3 7;"); }) && !a.Heard("weather 3 5;") && !c.Heard("weather"),
+          "the first one there says what it is, and nobody elsewhere hears of it");
+    a.client.Weather(kNoClimate, kNatural);
+    Check(Until([&] { return b.Heard("weather 3 255;"); }), "when they go into a shrine it is up to the next one");
+    b.client.Weather(3, 1);
+    a.client.Weather(3, kNatural);
+    Check(Until([&] { return a.Heard("weather 3 1;"); }), "and they get theirs when they are back");
+    host.Do(a, [&] { server.SetWeather(3); });
+    Check(Until([&] { return a.Heard("weather 255 3;") && b.Heard("weather 255 3;") && c.Heard("weather 255 3;"); }), "a plugin makes it rain for all");
+    {
+        Playing late(p, "Mipha");
+        Check(Until([&] { return late.Heard("weather 255 3;"); }), "for later ones, too");
+    }
+    host.Do(a, [&] { server.SetWeather(200); });
+    Check(Until([&] { return a.Heard("weather 255 255;") && c.Heard("weather 255 255;"); }), "until it is as the game wants again");
+    host.Do(a, [&] { server.SetRule("SharedTime", false); });
+    Check(Until([&] { return a.Heard("now 21;"); }), "everyone hears that a rule has changed");
+    Writer bad(Kind::Weather);
+    bad.U8(77).U8(1);
+    Check(Gone(Raw(p, Hello(kProtocol) + std::string(reinterpret_cast<const char*>(bad.Frame()), bad.Size()))),
+          "a region that doesn't exist is no message of ours");
+}
+
+// The example of the ServerSDK, played by two.
+static void Game(const std::filesystem::path& home, const char* plugins) {
+    std::filesystem::create_directories(home / "plugins" / "HideAndSeek");
+    std::filesystem::copy_file(std::filesystem::path(plugins) / kHide, home / "plugins" / kHide);
+    std::ofstream(home / "plugins" / "HideAndSeek" / "config.cfg") << "SecondsBetween = 5\nSecondsToHide = 5\nSecondsToSeek = 60\n";
+    ServerSetup setup;
+    setup.port = 0;
+    Running s(setup, home / "plugins");
+    Check(s.Said("plugin HideAndSeek 1.0"), "the example is loaded");
+    Playing a(s.server->Port(), "Zelda");
+    Until([&] { return a.Heard("rules"); });
+    Playing b(s.server->Port(), "Sidon");
+    Until([&] { return b.Heard("rules"); });
+    a.client.At(At("MainField", 0));
+    b.client.At(At("MainField", 10));
+    Check(Until([&] { return a.Shown("Zelda seeks!") && b.Shown("Zelda seeks!"); }, 9000), "it begins when two are there");
+    Check(Until([&] { return !See(a.client, "Sidon").tag && See(a.client, "Sidon").team == 2; }), "no name, no place, two teams");
+    a.client.Strike(b.client.Number(), 4, false);
+    net::Sleep(300);
+    Check(!b.Shown("has found") && !b.Heard("struck"), "nobody is found, or hurt, before the time");
+    Until([&] { return a.Shown("Zelda is coming!"); }, 9000);
+    a.client.Strike(b.client.Number(), 4, false);
+    Check(Until([&] { return b.Shown("Zelda has found Sidon") && b.Shown("All were found!"); }) && !b.Heard("struck"), "a hit finds, and doesn't hurt");
+    Check(Until([&] { return See(a.client, "Sidon").tag == (kTagName | kTagFind | kTagWarp) && !See(a.client, "Sidon").team; }), "then all is as before");
+    Check(Until([&] { return a.Shown("Sidon seeks!"); }, 9000), "and the next one seeks");
 }
 
 // ---- logins and saves ------------------------------------------------------
@@ -1115,6 +1319,10 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
         Lost();
         WhileNobodyLooks();
     } else if (part == "fights") Fights();
+    else if (part == "together") {
+        Names();
+        TimeAndWeather();
+    } else if (part == "game") Game(home, argv[2]);
     else if (part == "saves") Saves(home);
     else if (part == "addons") Addons(home, argv[2]);
     else return 2;

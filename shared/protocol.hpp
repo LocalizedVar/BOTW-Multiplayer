@@ -10,7 +10,7 @@
 
 namespace mp {
 
-inline constexpr uint16_t kProtocol = 5;                   // raise it when a message changes
+inline constexpr uint16_t kProtocol = 6;                   // raise it when a message changes
 inline constexpr uint16_t kDefaultPort = 26190;
 inline constexpr uint32_t kMagic = 0x57544F42;             // "BOTW"
 inline constexpr size_t kMaxFrame = 16 * 1024;                  // kind and fields
@@ -47,7 +47,8 @@ enum class Kind : uint8_t {
     Opened = 16,     // c: text chest, text item: the player has opened it, and this was in it
                      // s: text chest, text item, text who: open it here, too. The item is for this player; "" is none
 
-    Rules = 17,      // s: u8, see enum Rule; u32 which world: another number means that the numbers of Drop begin anew. After Welcome
+    Rules = 17,      // s: u8, see enum Rule (they may change: RulesNow); u32 which world. After Welcome
+                     // Another world means that the numbers of Drop begin anew
     Claim = 18,      // c: text chest: the player is about to open it
                      // s: text chest, u8 1 = go on, 0 = someone else was first, what is in it is theirs
     Gone = 19,       // c: text thing (GoodThing): the player has taken, broken or killed it
@@ -69,13 +70,22 @@ enum class Kind : uint8_t {
                      // s: u32 its number, u32 who, u32 their number, a Thing
     Taken = 28,      // c: u32 its number. s: u32 its number, u32 who; 0: nobody, but it isn't there any more
 
+    // Together.
+    Tag = 32,        // s: u32 number, u8 see enum Tag, u8 team or 0: what this player may know of that one. After Joined, and when it changes
+    RulesNow = 33,   // s: u8, see enum Rule
+    Time = 34,       // c: f32 hour: the player has waited until then, at a fire or in bed
+                     // s: f32 hour, u8 1 = it has passed, so that a day ends at midnight; 0 = only set the clock right
+    Weather = 35,    // c: u8 climate the player is in or kNoClimate, u8 weather there
+                     // s: u8 climate, u8 weather to have there; kNatural: what the game wants, and tell it. kNoClimate: everywhere
+    Warp = 36,       // c: u32 to whom. s: a Place: go there
+
     // Everything else.
     Say = 30,        // s: text for the screen
     Addon = 31,      // both: text channel, bytes. Between a plugin of the server and a mod
 };
 
 struct Place {
-    char map[32];                                          // two players see each other if this is the same
+    char map[32];                                          // two players see each other if this is the same. "": not known
     float x, y, z, turn;
     uint8_t motion;                                        // see Motion
 };
@@ -87,7 +97,11 @@ struct Look {                                              // names of the game;
     char weapon[3][kMaxThing];                             // weapon, shield, bow
 };
 
-enum Rule : uint8_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4 };       // kPvPSlowTime: flurry rush and slow time while aiming stay as they are
+enum Rule : uint8_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16 };
+                                                                // kPvPSlowTime: flurry rush and slow time while aiming stay as they are
+
+enum Tag : uint8_t { kTagName = 1, kTagFind = 2, kTagWarp = 4 };           // the name is shown; where they are; one may go there
+inline constexpr uint8_t kNoClimate = 255, kNatural = 255, kMostClimates = 32, kWeathers = 9;             // the numbers are the game's
 
 struct Mob {                                               // an enemy that belongs to the map
     uint32_t number;                                       // on the map

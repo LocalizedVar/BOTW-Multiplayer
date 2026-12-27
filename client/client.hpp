@@ -24,6 +24,7 @@ struct Other {
     uint8_t pose[kMaxPose];                                // came with the place
     uint16_t poseSize;                                     // 0: none, they are far away
     Look look;
+    uint8_t tag, team;                                     // see enum Tag: what we may know of them
 };
 
 // The game's side of saves the server keeps. All of it is called on the client's thread.
@@ -53,6 +54,10 @@ public:
     virtual void Struck(uint32_t who, uint16_t quarters, bool down) = 0;
     virtual void Dropped(uint32_t number, uint32_t who, uint32_t theirs, const Thing& thing) = 0;     // also our own
     virtual void Taken(uint32_t number, uint32_t who) = 0; // also by us
+    virtual void RulesNow(uint8_t rules) = 0;              // they have changed while playing
+    virtual void Time(float hour, bool passed) = 0;        // see Kind::Time, Kind::Weather and Kind::Warp
+    virtual void Weather(uint8_t climate, uint8_t weather) = 0;
+    virtual void Warp(const Place& to) = 0;
 protected:
     ~WorldEvents() = default;
 };
@@ -116,6 +121,9 @@ public:
     bool Hit(uint32_t mob, uint16_t lost);
     bool Strike(uint32_t whom, uint16_t quarters, bool down);
     bool Drop(uint32_t ours, const Thing& thing);
+    bool Waited(float hour);                               // the player, at a fire or in bed
+    bool Weather(uint8_t climate, uint8_t weather);
+    bool WarpTo(uint32_t whom);                            // WorldEvents::Warp follows if they may, else a line on the screen says why not
     bool SendAddon(const char* channel, const void* data, size_t size);    // false: offline, or too much at once
 
 private:

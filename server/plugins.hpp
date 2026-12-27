@@ -1,5 +1,5 @@
 #pragma once
-// Loads the DLLs (on Linux the .so files) of the folder "plugins" and passes on what happens. See plugin.h.
+// Loads the DLLs (on Linux the .so files) of the folder "plugins" and passes on what happens. See ServerSDK/plugin.h.
 #include <filesystem>
 #include <memory>
 #include <vector>
@@ -20,6 +20,9 @@ public:
     bool Moved(uint32_t player, const Place& place) override;
     void Message(uint32_t player, const char* channel, const uint8_t* data, size_t size) override;
     bool Opened(uint32_t player, const char* chest, const char* item) override;
+    bool Waiting(uint32_t player, float hour) override;
+    bool Warping(uint32_t player, uint32_t to) override;
+    bool Hurting(uint32_t player, uint32_t whom, uint32_t quarters) override;
     bool Saving(uint32_t player, const std::string& file, const std::string& content) override;
 
     struct Plugin;
