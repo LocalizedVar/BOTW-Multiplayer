@@ -1404,6 +1404,54 @@ static ServerSetup Keeping(const std::filesystem::path& home, uint16_t port = 0)
 struct Picky final : Events {
     bool Saving(uint32_t, const std::string& file, const std::string&) override { return file != "cheat.sav"; }
 };
+struct Doorman final : Events {
+    std::atomic<bool> shut{false};
+    bool Joining(const std::string&, const std::string&, std::string& why) override { why = "Too late"; return !shut; }
+};
+static void SecondLogin(const std::filesystem::path& home) {          // of somebody who is there already
+    Doorman door;
+    ServerSetup setup = Keeping(home / "second");
+    setup.mostPlayers = 1;
+    Running s(setup, {}, &door);
+    Store store, other;
+    Playing a(s.server->Port(), "Zelda", "Triforce 1", &store);
+    Until([&] { return a.client.Now() == State::Online; });
+    store.Write("option.sav", "music");
+    Until([&] { return store.Look(&Store::kept) == 1; });
+    door.shut = true;
+    {
+        Playing b(s.server->Port(), "Zelda", "Triforce 1", &other);
+        Check(Until([&] { return b.Shown("Too late"); }) && a.client.Now() == State::Online,
+              "who is refused by a plugin doesn't push out their first connection");
+    }
+    door.shut = false;
+    const auto save = home / "second" / "players" / "zelda+" / "save";
+    std::filesystem::rename(save, home / "away");
+    std::ofstream(save) << "no folder";
+    {
+        Playing b(s.server->Port(), "Zelda", "Triforce 1", &other);
+        Check(Until([&] { return b.Shown("can't be read"); }) && a.client.Now() == State::Online, "nor does one whose save can't be read");
+    }
+    std::filesystem::remove(save);
+    std::filesystem::rename(home / "away", save);
+    Playing b(s.server->Port(), "Zelda", "Triforce 1", &other);
+    Check(Until([&] { return other.Is("option.sav", "music"); }) && a.Shown("from somewhere else"), "one that is let in does, also on a full server");
+}
+
+static void NewAccount(const std::filesystem::path& home) {
+    const Accounts all(home / "new");
+    Account a{}, back{};
+    Accounts::Random(a.salt, kSalt);
+    a.rounds = kRounds;
+    a.stored = StoredOf(KeyOf("x", a.salt, 2));
+    const auto at = home / "new" / "zelda+";
+    std::filesystem::create_directories(at / "account.new" / "in the way");
+    Check(!all.Add("Zelda", a) && !std::filesystem::exists(at / "account.txt"), "an account that can't be written leaves nothing");
+    std::filesystem::remove_all(at / "account.new");
+    Check(all.Add("Zelda", a) && all.Find("zelda", back) && !memcmp(back.stored.b, a.stored.b, 32) && !std::filesystem::exists(at / "account.new") &&
+              !all.Add("Zelda", a), "so that it works later, and once");
+}
+
 static void Saves(const std::filesystem::path& home) {
     std::string big(1027248, 0);
     for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<char>(i * 7 + i / 251);
@@ -1862,7 +1910,7 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
         WeatherHere();
         TimeAndWeather();
     } else if (part == "game") { Game(home, argv[2]); Hunt(home, argv[2]); }
-    else if (part == "saves") Saves(home);
+    else if (part == "saves") { Saves(home); SecondLogin(home); NewAccount(home); }
     else if (part == "addons") Addons(home, argv[2]);
     else return 2;
     std::filesystem::remove_all(home);

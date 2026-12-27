@@ -58,7 +58,13 @@ bool Accounts::Add(const std::string& player, const Account& a) const {
     std::error_code e;
     fs::create_directories(at, e);
     if (fs::exists(at / "account.txt", e)) return false;   // a damaged one, too: it is the owner's to look at
-    return Write(at / "account.txt", Hex(a.salt, kSalt) + " " + std::to_string(a.rounds) + " " + Hex(a.stored.b, 32) + "\n");
+    // Under its name only when it is whole: else a full disk would block the name for good.
+    if (Write(at / "account.new", Hex(a.salt, kSalt) + " " + std::to_string(a.rounds) + " " + Hex(a.stored.b, 32) + "\n")) {
+        fs::rename(at / "account.new", at / "account.txt", e);
+        if (!e) return true;
+    }
+    fs::remove(at / "account.new", e);
+    return false;
 }
 
 bool Accounts::Load(const std::string& player, SaveFiles& all) const {

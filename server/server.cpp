@@ -301,7 +301,10 @@ bool Server::TakeLogin(Peer& p, Kind kind, Reader& fields) {
         if (Now() - made.last > kNewMs) made = {0, Now()};
         if (made.times >= kMostNew) return Refuse(p, "Too many new players from your address. Try again in an hour.", kLater);
         ++made.times;
-        if (!m_Accounts.Add(p.player, p.account)) return Refuse(p, "This name can't be used. Ask the server's owner.");
+        if (!m_Accounts.Add(p.player, p.account)) {
+            m_Setup.say("CAN'T MAKE an account for " + p.player + ". Is the disk full, or is there a damaged account.txt in the folder of this name?");
+            return Refuse(p, "This name can't be used. Ask the server's owner.");
+        }
         m_Setup.say(p.player + " is new here");
         return LetIn(p);
     }
@@ -322,18 +325,18 @@ bool Server::TakeLogin(Peer& p, Kind kind, Reader& fields) {
 
 bool Server::LetIn(Peer& p) {
     // The same player again: the old connection may be dead without the server knowing. With a password it is surely them.
-    for (const auto& other : m_Peers) {
-        if (!IsIn(other) || !SameName(other->player, p.player)) continue;
-        if (m_Setup.allowClientSaves && other->from != p.from) return Refuse(p, "Someone here is already called " + p.player, kLater);
-        Refuse(*other, "You have joined from somewhere else");
-    }
-    if (Players() >= m_Setup.mostPlayers) return Refuse(p, "The server is full", kLater);
+    // It goes only once the new one is surely let in.
+    Peer* before = nullptr;
+    for (const auto& other : m_Peers) if (IsIn(other) && SameName(other->player, p.player)) before = other.get();
+    if (before && m_Setup.allowClientSaves && before->from != p.from) return Refuse(p, "Someone here is already called " + p.player, kLater);
+    if (Players() - (before ? 1 : 0) >= m_Setup.mostPlayers) return Refuse(p, "The server is full", kLater);
     std::string why = "The server doesn't let you in";
     if (!m_Events->Joining(p.player, p.from, why)) return Refuse(p, why);
     if (!m_Setup.allowClientSaves && !m_Accounts.Load(p.player, p.toSend)) {
         m_Setup.say("CAN'T READ the save of " + p.player + ". Is one of its files open somewhere, or damaged?");
         return Refuse(p, "Your save can't be read at the moment. Tell the server's owner", kLater);
     }
+    if (before) Refuse(*before, "You have joined from somewhere else");
 
     p.number = m_NextNumber++;
     p.step = Peer::kIn;
