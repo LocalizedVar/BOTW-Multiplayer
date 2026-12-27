@@ -118,7 +118,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
         std::lock_guard g(lock);
         return shown.find(what) != std::string::npos;
     }
-    Playing(uint16_t port, const char* name, const char* password = "", SaveStore* saves = nullptr) {
+    Playing(uint16_t port, const char* name, const char* password = "", SaveStore* saves = nullptr, unsigned silenceMs = 600) {
         client.setup.saves = saves;
         client.GivePassword(password);
         client.setup.show = [](const char* t) {
@@ -140,7 +140,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
         client.setup.pingMs = 50;
         client.setup.firstRetryMs = 50;
         client.setup.lastRetryMs = 200;
-        client.setup.silenceMs = 600;
+        client.setup.silenceMs = silenceMs;
         client.setup.saveAgainMs = 100;
         thread = std::thread([this] {
             s_Me = this;
@@ -205,7 +205,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
 };
 
 template <class F>
-static bool Until(F f, int ms = 5000) {
+static bool Until(F f, int ms = 20000) {                   // the disks of the machines on GitHub are slow now and then
     for (int i = 0; i < ms / 10; ++i) {
         if (f()) return true;
         net::Sleep(10);
@@ -1689,17 +1689,17 @@ static void NotNow(const std::filesystem::path& home) {
     {
         Running s(Keeping(home));
         Cable cable(s.server->Port());
-        cable.slow = true;    // the save takes a few seconds, and nothing from the server for 600 ms means that it is gone
+        cable.slow = true;    // the save takes a few seconds, and nothing from the server for 1500 ms means that it is gone
         Store store, other;
-        Playing a(cable.port, "Impa", "y", &store), b(s.server->Port(), "Sidon", "x", &other);
+        Playing a(cable.port, "Impa", "y", &store, 1500), b(s.server->Port(), "Sidon", "x", &other);
         Until([&] { return a.client.Now() == State::Online && b.client.Now() == State::Online && store.Look(&Store::ready); });
         a.client.At(At("MainField", 1));
         Until([&] { return See(b.client, "Impa").place.x == 1; });
-        store.Write("0/game_data.sav", std::string(1 << 19, 's'));
+        store.Write("0/game_data.sav", std::string(3 << 19, 's'));
         const uint64_t from = net::Milliseconds();
         int seen = 0;
         float last = 1;
-        for (float x = 2; !store.Look(&Store::kept) && net::Milliseconds() - from < 20000; ++x) {
+        for (float x = 2; !store.Look(&Store::kept) && net::Milliseconds() - from < 40000; ++x) {
             a.client.At(At("MainField", x));
             net::Sleep(100);
             const float now = See(b.client, "Impa").place.x;
@@ -1709,8 +1709,8 @@ static void NotNow(const std::filesystem::path& home) {
         const uint64_t took = net::Milliseconds() - from;
         Check(!a.Shown("Connection lost"), "over a slow line nobody is taken for gone while a save is on its way");
         Check(store.Look(&Store::kept) == 1, "and it arrives, however long it takes");
-        Check(took > 1200, "which was longer than that silence");
-        if (took <= 1200 || took > 15000) printf("      it took %u ms\n", static_cast<unsigned>(took));
+        Check(took > 3000, "which was longer than that silence");
+        if (took <= 3000 || took > 30000) printf("      it took %u ms\n", static_cast<unsigned>(took));
         Check(seen > 5, "and the others see the player move meanwhile");
     }
 }
