@@ -238,6 +238,9 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
         case Kind::Time: return TakeTime(p, fields);
         case Kind::Weather: return TakeWeather(p, fields);
         case Kind::Health: return TakeHealth(p, fields);
+        case Kind::Down: return TakeDown(p, fields);
+        case Kind::HelpUp: return TakeHelpUp(p, fields);
+        case Kind::Beaten: return TakeBeaten(p, fields);
         case Kind::Addon: {
             char channel[kMaxText + 1];
             fields.Text(channel);
@@ -536,6 +539,8 @@ bool Server::TakeStrike(Peer& p, Reader& fields) {
     Writer m(Kind::Strike);
     m.U32(p.number).U16(static_cast<uint16_t>(hurt)).U8(down != 0);
     Send(*o, m);
+    o->hurtBy = p.number;
+    o->hurtAt = now;
     return true;
 }
 

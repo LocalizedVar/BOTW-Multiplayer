@@ -6,6 +6,7 @@
 //   shared_world    what is taken, broken or killed is gone for all; with enemies, loose (things that lie around) and news (what waits for the game)
 //   shared_chests   chests others have opened
 //   fights          players against each other
+//   help            who loses the last heart near a friend can be helped up
 //   together        the same time and weather for all, and going to another player
 //   console         D-Pad down and A: settings, and who is here
 //   comfort         what those settings do: skipping cutscenes, faster text
@@ -23,6 +24,7 @@
 #include "dev/remote.hpp"
 #include "fights.hpp"
 #include "folder.hpp"
+#include "help.hpp"
 #include "join_menu.hpp"
 #include "players.hpp"
 #include "session_saves.hpp"
@@ -181,7 +183,7 @@ void OnFrame(base::screen::Size) {
     g_Canvas.Begin(ui::GameFont());
     if (!g_Closed) Menu();
     if (g_Closed) {
-        if (!g_Console.IsOpen()) players::DrawNames(g_Canvas);
+        if (!g_Console.IsOpen()) { players::DrawNames(g_Canvas); help::Draw(g_Canvas); }
         g_Console.Tick(g_Canvas, g_Client, shared_world::Rules());
         WatchSaves();
         DrawLines(g_Canvas);
@@ -207,6 +209,7 @@ void ModMain() {
     shared_chests::Start(g_Client, Show);
     shared_world::Start(g_Client);
     fights::Start(g_Client, Show);
+    help::Start(g_Client, Show);
     together::Start(g_Client, Show);
     comfort::Start();
     dev::StartRemote();

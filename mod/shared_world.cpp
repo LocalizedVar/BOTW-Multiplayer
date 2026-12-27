@@ -6,6 +6,7 @@
 #include "botw/flags.hpp"
 #include "enemies.hpp"
 #include "fights.hpp"
+#include "help.hpp"
 #include "loose.hpp"
 #include "players.hpp"
 #include "together.hpp"
@@ -39,6 +40,7 @@ struct Events final : mp::WorldEvents {
     void Time(float hour, bool passed) override { together::Time(hour, passed); }
     void Weather(uint8_t climate, uint8_t weather) override { together::Weather(climate, weather); }
     void Warp(const mp::Place& to) override { together::Warp(to); }
+    void HelpedUp(uint32_t who) override { help::HelpedUp(who); }
     void Gone(const char* thing, uint32_t) override {
         mp::Lock l(g_Busy);
         if (g_GoneIn - g_GoneOut < kMostGone) mp::Copy(g_Gone[g_GoneIn++ % kMostGone], thing);

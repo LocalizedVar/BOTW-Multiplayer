@@ -29,7 +29,9 @@ struct Server::Peer {
     std::set<uint32_t> knows;                              // of whom it was told where they are
     uint8_t team = 0, climate = kNoClimate;
     uint16_t life = 0, most = 0;                           // quarters of a heart; most 0: not known
-    uint64_t waited = 0, warped = 0;                       // when last
+    bool down = false;                                     // see Kind::Down
+    uint32_t hurtBy = 0;                                   // the last player who has hit this one, at hurtAt
+    uint64_t waited = 0, warped = 0, hurtAt = 0, beaten = 0;              // when last
     std::map<uint32_t, uint64_t> struck;                   // whom it has hurt, and when last
     SaveFiles toSend, arriving;
     std::string file;                                      // of `arriving`, the one that is coming

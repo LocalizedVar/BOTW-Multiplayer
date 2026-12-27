@@ -23,7 +23,7 @@ struct ServerSetup {
     // The usual values of server.cfg. What they mean is said where it is written: main.cpp.
     size_t mostPlayers = 16;
     bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false, friendlyFire = false;
-    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true;
+    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true, helpUp = true;
     double hour = 8;                                       // when the server starts
     std::filesystem::path players = "players";             // the saves; only used without allowClientSaves
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
@@ -43,6 +43,7 @@ public:
     virtual bool Waiting(uint32_t, float /*hour*/) { return true; }                    // false: the time stays as it was, for them too
     virtual bool Warping(uint32_t, uint32_t /*to*/) { return true; }
     virtual bool Hurting(uint32_t, uint32_t /*whom*/, uint32_t /*quarters*/) { return true; }
+    virtual void Beaten(uint32_t, uint32_t /*by: another player, or 0*/) {}
     virtual bool Saving(uint32_t, const std::string& /*file*/, const std::string& /*content*/) { return true; }
 };
 
@@ -100,6 +101,10 @@ private:
     bool TakeWeather(Peer& p, Reader& fields);
     bool TakeHealth(Peer& p, Reader& fields);              // party.cpp
     void SendHealth(const Peer& of, Peer& to);
+    bool TakeDown(Peer& p, Reader& fields);
+    bool TakeHelpUp(Peer& p, Reader& fields);
+    bool TakeBeaten(Peer& p, Reader& fields);
+    void SetDown(Peer& p, bool down);
     void Accept();
     bool Read(Peer& p);                                    // false: hang up
     bool Take(Peer& p, Kind kind, Reader fields);

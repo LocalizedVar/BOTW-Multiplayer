@@ -37,6 +37,7 @@ bool SetFlag(const char* name, bool) { g_Flags.insert(name); return true; }
 int InPouch(const char*) { return g_InPouch; }
 }  // namespace botw
 namespace fights { void Struck(uint32_t, uint16_t, bool) {} }
+namespace help { void HelpedUp(uint32_t) {} }
 namespace together {
 void Joined() {}
 void Time(float, bool) {}
@@ -46,7 +47,7 @@ void Warp(const mp::Place&) {}
 namespace players {
 unsigned Near(Seen (&out)[kMostSeen]) {                    // the other one, number 7, is 3 m away
     if (g_Meanwhile) { const auto f = std::move(g_Meanwhile); g_Meanwhile = nullptr; f(); }
-    out[0] = {7, 3, 0, 0};
+    out[0] = {7, 3, 0, 0, false, true};
     return 1;
 }
 bool SameMap(const mp::Place& p) { return ui::Eq(p.map, "MainField"); }

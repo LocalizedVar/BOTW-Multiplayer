@@ -21,7 +21,8 @@ uint8_t Server::TagOf(const Peer& of, const Peer& to) const {
     const auto hidden = [&](const Hidden& h) { return h.contains({of.number, to.number}); };
     const bool find = m_Setup.findPlayers && !hidden(m_NoPlace);
     const bool name = m_Setup.nameTags && !hidden(m_NoName);
-    return static_cast<uint8_t>((name ? kTagName : 0) | (find ? kTagFind : 0) | (find && m_Setup.warpToPlayers ? kTagWarp : 0));
+    return static_cast<uint8_t>((name ? kTagName : 0) | (find ? kTagFind : 0) | (find && m_Setup.warpToPlayers ? kTagWarp : 0) |
+                                (of.team == to.team ? kTagFriend : 0));
 }
 
 void Server::SendTag(const Peer& of, Peer& to) {
@@ -71,7 +72,7 @@ void Server::SetTeam(uint32_t player, uint8_t team) {
     Peer* p = Find(player);
     if (!p || p->team == team) return;
     p->team = team;
-    for (const auto& to : m_Peers) if (IsIn(to) && to.get() != p) SendTag(*p, *to);
+    for (const auto& o : m_Peers) if (IsIn(o) && o.get() != p) { SendTag(*p, *o); SendTag(*o, *p); }          // also who is a friend now
 }
 uint8_t Server::TeamOf(uint32_t player) const { const Peer* p = Find(player); return p ? p->team : 0; }
 
@@ -87,14 +88,15 @@ void Server::ForgetPlayer(Peer& p) {
 
 uint16_t Server::RuleBits() const {
     return static_cast<uint16_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0) |
-                                 (m_Setup.sharedTime ? kSharedTime : 0) | (m_Setup.sharedWeather ? kSharedWeather : 0));
+                                 (m_Setup.sharedTime ? kSharedTime : 0) | (m_Setup.sharedWeather ? kSharedWeather : 0) |
+                                 (m_Setup.helpUp ? kHelpUp : 0));
 }
 
 bool Server::SetRule(const std::string& name, bool on) {
     const struct { const char* name; bool* value; } all[] = {
         {"PvP", &m_Setup.pvp}, {"PvPSlowTime", &m_Setup.pvpSlowTime}, {"FriendlyFire", &m_Setup.friendlyFire}, {"NameTags", &m_Setup.nameTags},
         {"FindPlayers", &m_Setup.findPlayers}, {"WarpToPlayers", &m_Setup.warpToPlayers}, {"SharedTime", &m_Setup.sharedTime},
-        {"SharedWeather", &m_Setup.sharedWeather}};
+        {"SharedWeather", &m_Setup.sharedWeather}, {"HelpUp", &m_Setup.helpUp}};
     for (const auto& r : all) {
         if (!SameName(name, r.name)) continue;
         if (*r.value == on) return true;
@@ -252,6 +254,10 @@ void Server::Introduce(Peer& p) {                          // after everyone has
         if (!IsIn(o) || o.get() == &p) continue;
         SendTag(p, *o);
         SendTag(*o, p);
+        if (!o->down) continue;
+        Writer m(Kind::Down);
+        m.U32(o->number).U8(1);
+        Send(p, m);
     }
     SendTime(p.number, false);
     if (m_Setup.sharedWeather && m_Weather != kNatural) SendWeather(p.number, kNoClimate, m_Weather);

@@ -14,13 +14,14 @@ namespace players {
 namespace {
 
 constexpr float kAppear = 150, kVanish = 180;              // metres
+constexpr ui::Color kHelp{1.00f, 0.35f, 0.30f, 1};
 using actors::Around;
 
 mp::Client* g_Client = nullptr;
 
 struct Shown {
     uint32_t number = 0, news = 0;
-    bool wanted = false;
+    bool wanted = false, down = false, isFriend = false;
     botw::LinkTwin twin;
     float x = 0, y = 0, z = 0, turn = 0;                   // where it is
     float fromX = 0, fromY = 0, fromZ = 0, fromTurn = 0;   // it goes from there to its last known place, in about the time until the next
@@ -32,7 +33,7 @@ struct Shown {
 };
 Shown g_Shown[kMostSeen];
 
-struct Tag { float x, y, z; char name[mp::kMaxName + 1]; uint8_t team; uint16_t life, most; };
+struct Tag { float x, y, z; char name[mp::kMaxName + 1]; uint8_t team; uint16_t life, most; bool down; };
 std::atomic_flag g_Busy = ATOMIC_FLAG_INIT;                // for the tags and g_Me
 Tag g_Tags[kMostSeen];
 unsigned g_TagCount = 0;
@@ -142,7 +143,7 @@ unsigned Nearest(const mp::Other* others, unsigned count, const botw::Matrix& li
 }
 
 Tag TagOf(const mp::Other& o, float x, float y, float z) {
-    Tag t{x, y, z, {}, o.team, o.life, o.most};
+    Tag t{x, y, z, {}, o.team, o.life, o.most, o.down && (o.tag & mp::kTagFriend)};
     mp::Copy(t.name, o.player);
     return t;
 }
@@ -165,13 +166,17 @@ void OnFrame() {
         if (!s) continue;                                  // the one it takes the place of is still on its way out
         if (!s->number) { s->number = o.number; s->news = 0; s->since = 0; s->ticks = 0; s->posed = false; base::Log("player %s comes into view", o.player); }
         s->wanted = true;
+        s->down = o.down;
+        s->isFriend = (o.tag & mp::kTagFriend) != 0;
         Follow(*s, o);
         const botw::Matrix at = botw::Standing(s->x, s->y, s->z, s->turn);
         s->twin.Update();
         if (o.dressed) { botw::Look look; CopyLook(o.look, look); s->twin.Wear(look); }
         if (s->twin.Here()) s->twin.Stand(at, s->posed ? &s->pose : nullptr);
         else if (o.dressed && !s->twin.OnItsWay()) s->twin.Make(at);
-        if (o.tag & mp::kTagName) s_Tags[tags++] = TagOf(o, s->x, s->y, s->z);
+        Tag t = TagOf(o, s->x, s->y, s->z);
+        if (!(o.tag & mp::kTagName)) { t.name[0] = 0; t.most = 0; }
+        if (t.name[0] || t.down) s_Tags[tags++] = t;
     }
     for (Shown& s : g_Shown) {
         if (s.wanted) continue;
@@ -207,7 +212,7 @@ void MapHere(char (&out)[32]) {
 
 unsigned Near(Seen (&out)[kMostSeen]) {
     unsigned n = 0;
-    for (const Shown& s : g_Shown) if (s.number && s.wanted) out[n++] = {s.number, s.x, s.y, s.z};
+    for (const Shown& s : g_Shown) if (s.number && s.wanted) out[n++] = {s.number, s.x, s.y, s.z, s.down, s.isFriend};
     return n;
 }
 bool SameMap(const mp::Place& place) { char here[32]; MapHere(here); return ui::Eq(here, place.map); }
@@ -251,9 +256,15 @@ void DrawNames(ui::Canvas& c) {
         const float size = far < 10 ? 26 : far > 60 ? 16 : 26 - (far - 10) * 0.2f, w = c.Width(c.fonts->body, t.name, size);
         const float heart = size * 0.42f, below = t.most ? hearts::Height(heart) + 3 : 0;
         const float px = 640 + 640 * x, py = 360 - 360 * y - size - below;
+        if (t.down) {                                      // a friend who can be helped: to be seen from afar, with or without a name
+            c.Diamond(px, py - 16, 11, kHelp);
+            c.Rect(px - 58, py + size + 4, 116, 24, {0, 0, 0, 0.45f});
+            c.Text(c.fonts->body, px, py + size + 6, 20, "Needs help", kHelp, ui::Align::Center);
+        }
+        if (!t.name[0]) continue;
         c.Rect(px - w * 0.5f - 8, py - 2, w + 16, size + 6, {0, 0, 0, 0.45f});
         c.Text(c.fonts->body, px, py, size, t.name, TeamColor(t.team), ui::Align::Center);
-        if (t.most) hearts::Draw(c, px, py + size + 6, heart, t.life, t.most);
+        if (t.most && !t.down) hearts::Draw(c, px, py + size + 6, heart, t.life, t.most);
     }
     DrawWay(c);
 }

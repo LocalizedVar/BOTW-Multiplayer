@@ -88,6 +88,10 @@ int main(int argc, char** argv) {
         "true:  it is the same time of day for everyone. Who waits at a fire or sleeps does so for all.\n"
         "false: everyone has their own.");
     setup.sharedWeather = config.Yes("SharedWeather", setup.sharedWeather, "true: players in the same part of the world have the same weather.");
+    setup.helpUp = config.Yes("HelpUp", setup.helpUp,
+        "true:  who loses the last heart while a friend is near doesn't die at once: the friend has half a minute to come and help them up.\n"
+        "       Friends are all, or with teams those of the same one. Not when another player has done it.\n"
+        "false: they die as usual.");
     setup.players = home / "players";
     setup.chests = home / "chests.txt";
     for (const std::string& line : config.Complaints()) Say("server.cfg: " + line);

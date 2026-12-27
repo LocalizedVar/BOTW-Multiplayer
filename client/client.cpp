@@ -42,6 +42,12 @@ void Client::Health(int life, int most) {
     m_Most = tame(most);
     m_HealthNew = true;
 }
+void Client::Down(bool down) {
+    Lock l(m_Busy);
+    if (m_Down == down) return;
+    m_Down = down;
+    m_DownNew = true;
+}
 void Client::Opened(const char* chest, const char* item) {
     if (!GoodChest(chest)) return;
     Lock l(m_Busy);
@@ -106,6 +112,8 @@ bool Client::Weather(uint8_t climate, uint8_t weather) {
     return (climate < kMostClimates || climate == kNoClimate) && (weather < kWeathers || weather == kNatural) && Later(m.U8(climate).U8(weather));
 }
 bool Client::WarpTo(uint32_t whom) { Writer m(Kind::Warp); return Later(m.U32(whom)); }
+bool Client::HelpUp(uint32_t whom) { Writer m(Kind::HelpUp); return Later(m.U32(whom)); }
+bool Client::Beaten(uint32_t by) { Writer m(Kind::Beaten); return Later(m.U32(by)); }
 bool Client::NameOf(uint32_t number, char (&out)[kMaxName + 1]) {
     Lock l(m_Busy);
     const Other* o = Find(number);
@@ -216,8 +224,8 @@ bool Client::SendPing() {
 bool Client::Work(uint64_t now) {
     if (now - m_PingAt >= setup.pingMs && !SendPing()) return false;
     if (now - m_PlaceAt >= setup.placeMs) {
-        Writer here(Kind::Here), look(Kind::Look), health(Kind::Health);
-        bool any, dressed, hurt;
+        Writer here(Kind::Here), look(Kind::Look), health(Kind::Health), down(Kind::Down);
+        bool any, dressed, hurt, falls;
         {
             Lock l(m_Busy);
             any = m_Placed;
@@ -226,10 +234,12 @@ bool Client::Work(uint64_t now) {
             if (dressed) look.Wears(m_Look);
             hurt = m_HealthNew && m_Most;
             health.U16(m_Life).U16(m_Most);
-            m_Placed = m_LookNew = m_HealthNew = false;
+            falls = m_DownNew;
+            down.U8(m_Down);
+            m_Placed = m_LookNew = m_HealthNew = m_DownNew = false;
         }
         if (any) m_PlaceAt = now;
-        if ((dressed && !Send(look)) || (hurt && !Send(health)) || (any && !Send(here))) return false;
+        if ((dressed && !Send(look)) || (hurt && !Send(health)) || (any && !Send(here)) || (falls && !Send(down))) return false;
     }
     if (!SendWaiting(m_Chests, Kind::Opened, [](Writer& m, const Chest& c) { m.Text(c.chest).Text(c.item); }) ||
         !SendWaiting(m_Gone, Kind::Gone, [](Writer& m, const Name& n) { m.Text(n.text); }) || !SendTaken())
@@ -350,7 +360,7 @@ bool Client::Take(Kind kind, Reader fields) {
             m_Told = false;
             m_Number = number;
             m_PlaceAt = 0;
-            { Lock l(m_Busy); m_LookNew = m_Dressed; m_HealthNew = true; }
+            { Lock l(m_Busy); m_LookNew = m_Dressed; m_HealthNew = true; m_DownNew = m_Down; }
             SetWhy("");
             m_State = State::Online;
             Show(text);
@@ -441,6 +451,13 @@ bool Client::Take(Kind kind, Reader fields) {
             if (Other* o = Find(number); o && fields.Ok()) { o->life = life; o->most = most; }
             return true;
         }
+        case Kind::Down: {
+            const uint32_t number = fields.U32();
+            const bool down = fields.U8() != 0;
+            Lock l(m_Busy);
+            if (Other* o = Find(number); o && fields.Ok()) o->down = down;
+            return true;
+        }
         case Kind::Opened: {
             char chest[kMaxChest], item[kMaxThing];
             const bool good = fields.Name(chest) && fields.Name(item);
@@ -449,7 +466,7 @@ bool Client::Take(Kind kind, Reader fields) {
             return true;
         }
         case Kind::Rules: case Kind::Claim: case Kind::Gone: case Kind::Mobs: case Kind::Hit: case Kind::Strike: case Kind::Drop: case Kind::Taken:
-        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp:
+        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp:
             return !setup.world || TakeWorld(kind, fields);
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);
         case Kind::SaveKept:
@@ -539,6 +556,9 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     } else if (kind == Kind::Warp) {
         Place place{};
         if (fields.Where(place) && place.map[0]) to.Warp(place);
+    } else if (kind == Kind::HelpUp) {
+        const uint32_t who = fields.U32();
+        if (fields.Ok()) to.HelpedUp(who);
     } else {
         const uint32_t number = fields.U32(), who = fields.U32();
         if (!fields.Ok()) return true;

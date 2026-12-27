@@ -5,6 +5,7 @@
 #include "base/system.hpp"
 #include "botw/link_twin.hpp"
 #include "botw/world.hpp"
+#include "help.hpp"
 #include "players.hpp"
 #include "shared_world.hpp"
 #include "ui/text_util.hpp"
@@ -174,6 +175,7 @@ void Suffer(const botw::Matrix& link, const players::Seen* seen, unsigned n) {
         if (botw::LinkLook(look)) for (int i = 0; i < 3; ++i) if (look.clothes[i][0]) defence += botw::ItemValue(look.clothes[i], "armorDefenceAddLevel");
         quarters -= defence / kWeaker;
         if (quarters < 1) quarters = 1;
+        help::HurtBy(who);
         botw::HurtLink(quarters, down);
         base::Log("player %u hits us: %d quarters of %d", who, quarters, before);
         char name[mp::kMaxName + 1];

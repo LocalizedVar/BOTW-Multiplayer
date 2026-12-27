@@ -28,6 +28,7 @@ struct Other {
     Look look;
     uint8_t tag, team;                                     // see enum Tag: what we may know of them
     uint16_t life, most;                                   // quarters of a heart; most 0: not known
+    bool down;                                             // see Kind::Down
 };
 
 // The game's side of saves the server keeps. All of it is called on the client's thread.
@@ -61,6 +62,7 @@ public:
     virtual void Time(float hour, bool passed) = 0;        // see Kind::Time, Kind::Weather and Kind::Warp
     virtual void Weather(uint8_t climate, uint8_t weather) = 0;
     virtual void Warp(const Place& to) = 0;
+    virtual void HelpedUp(uint32_t who) = 0;               // see Kind::Down
 protected:
     ~WorldEvents() = default;
 };
@@ -114,6 +116,7 @@ public:
     void At(const Place& place, const void* pose, size_t size);
     void Wears(const Look& look);                          // only when it has changed. Names nobody else could show are left out
     void Health(int life, int most);                       // in quarters of a heart. Any number of times: only a change is told
+    void Down(bool down);                                  // see Kind::Down. Any number of times, too
     void Opened(const char* chest, const char* item);      // is told as soon as there is a server, up to 64 of them
     unsigned Others(Other* out, unsigned most);
     bool NameOf(uint32_t number, char (&out)[kMaxName + 1]);               // of another player
@@ -128,6 +131,8 @@ public:
     bool Waited(float hour);                               // the player, at a fire or in bed
     bool Weather(uint8_t climate, uint8_t weather);
     bool WarpTo(uint32_t whom);                            // WorldEvents::Warp follows if they may, else a line on the screen says why not
+    bool HelpUp(uint32_t whom);                            // of the server: may be asked again until they aren't down any more
+    bool Beaten(uint32_t by);                              // 0: not by a player
     bool SendAddon(const char* channel, const void* data, size_t size);    // false: offline, or too much at once
 
 private:
@@ -175,7 +180,7 @@ private:
     uint8_t m_Pose[kMaxPose];
     size_t m_PoseSize = 0;
     Look m_Look{};
-    bool m_Placed = false, m_Dressed = false, m_LookNew = false, m_HealthNew = false;
+    bool m_Placed = false, m_Dressed = false, m_LookNew = false, m_HealthNew = false, m_Down = false, m_DownNew = false;
     uint16_t m_Life = 0, m_Most = 0;
     struct Chest { char chest[kMaxChest], item[kMaxThing]; };
     struct Name { char text[kMaxChest]; };

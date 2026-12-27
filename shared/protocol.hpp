@@ -80,6 +80,9 @@ enum class Kind : uint8_t {
                      // s: u8 climate, u8 weather to have there; kNatural: what the game wants, and tell it. kNoClimate: everywhere
     Warp = 36,       // c: u32 to whom. s: a Place: go there
     Health = 37,     // c: u16 quarters of a heart, u16 at most: the player's, whenever they change. s: u32 number, the same: with the name only
+    Down = 38,       // c: u8 1 = the player has lost the last heart and lies there until someone helps, 0 = not any more. s: u32 number, the same
+    HelpUp = 39,     // c: u32 whom. s: u32 who has helped this player up
+    Beaten = 40,     // c: u32 which player it was or 0: the player's hearts are gone, and nobody can help
 
     // Everything else.
     Say = 30,        // s: text for the screen
@@ -101,10 +104,11 @@ struct Look {                                              // names of the game;
 
 enum Again : uint8_t { kForGood, kOtherPassword, kLater };                   // after Refused, what trying again needs: nothing helps; another password; a while
 
-enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16 };
+enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16, kHelpUp = 32 };
                                                                 // kPvPSlowTime: flurry rush and slow time while aiming stay as they are
 
-enum Tag : uint8_t { kTagName = 1, kTagFind = 2, kTagWarp = 4 };           // the name is shown; where they are; one may go there
+// The name is shown; where they are; one may go there; a friend: of the same team, or both of none.
+enum Tag : uint8_t { kTagName = 1, kTagFind = 2, kTagWarp = 4, kTagFriend = 8 };
 inline constexpr uint8_t kNoClimate = 255, kNatural = 255, kMostClimates = 32, kWeathers = 9;             // the numbers are the game's
 
 struct Mob {                                               // an enemy that belongs to the map
