@@ -46,7 +46,7 @@ Needs Python 3.12 and Visual C++; `linux` needs zig instead, which uv fetches by
 
 1.  Start `BOTW-Multiplayer-Server.exe`. It makes `server.cfg`, `plugins\` and, if it keeps saves, `players\` next to itself, `chests.txt` once a chest is opened, and `found.txt` once a shrine or tower is found.
 2.  Put `build\mod\exefs` into a folder of its own in `load\01007EF00011E000`. **Switch off any other mod with a `subsdk9`, such as the randomizer**: only one can run.
-    A mod and a server of different versions may not fit together; the join screen says so then. 0.5.0 can't join 0.4.0, or the other way round.
+    A mod and a server of different versions may not fit together; the join screen says so then. 0.5.0 can't join 0.4.0, or the other way round, nor can 0.5.0-beta.2 join 0.5.0-beta.1.
 3.  Start the game. Before the title a screen asks for address, port and name. "Play alone" is the game as ever.
 
 `sd:/BOTW Multiplayer/connect.txt` keeps what was typed there. `join=always` joins without asking. `password=` is used if a player writes it there; the mod never does.
@@ -102,8 +102,8 @@ A server that was there before gets the new settings added to its file with thes
 -   What a player drops from the inventory, puts down or throws can be taken by anyone, a weapon with the hits it has left. It lies there for 20 minutes, and at most 300 things lie around on the whole server: whoever drops very much pushes out their own first.
 -   The server forgets what is gone at a blood moon (`SharedBloodMoon`), after 168 minutes, and when it ends. **What is gone is also gone in the save of everyone who was there**, until their own blood moon.
 -   Taluses and Moldugas: everyone sees their own move, but their life is the same for all, and so is their end.
--   With `TougherEnemies` an enemy gets its life when it is still unhurt: half as much again for each further player within 100 m, as it comes from the server. It keeps
-    it when they go. Weapons and armour are as ever. **The life bar stays full until only the usual life is left**, and goes down from there.
+-   With `TougherEnemies` an enemy has half as much life again (50 percent) for each further player within 100 m. It goes up and down with them until somebody hits it; from
+    then on it only goes down. Weapons and armour are as ever. **The life bar stays full until only the usual life is left**, and goes down from there.
 -   Not shared: the bosses of the story, enemies that appear at random at night, animals except insects.
 -   Two who take the same thing within the time of their connection may both get it. With chests that is rare: the mod asks the server first, but opens the chest
     all the same if there is no answer within 1.5 seconds, or no connection. Better twice than never.
@@ -114,7 +114,8 @@ If no friend is left near who still stands, it is over after 3 seconds. Friends 
 
 **`SharedDiscoveries`**: a shrine that one player comes to is marked on everyone's map, and a tower that one activates uncovers its region for all, also for who joins later (`found.txt`; delete it, while
 the server is off, to begin anew). It is told once, and **goes into everyone's own save.** The mark of a shrine only shows where it is: to go there at once, one has to have been there. It begins
-with the first tower of the story, which everyone does alone. What a player had found before counts, too.
+with the first tower of the story, which everyone does alone. What a player had found before they joined isn't told to the others:
+only what is found while playing on the server counts.
 
 **`PvP`**: a third of the weapon's power, less a third of the armour's, a quarter heart at least; a shield held towards the attacker stops it. Swords, spears and arrows count, bombs and runes don't.
 

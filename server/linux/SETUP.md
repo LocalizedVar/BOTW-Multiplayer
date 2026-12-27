@@ -98,6 +98,7 @@ In the game: the number `VM_IP` as address (a name such as `play.example.com` do
 | Stop, start, restart | `sudo systemctl stop botw-server`, `start`, `restart` |
 | Settings | `sudo nano /opt/botw-server/server.cfg`, then restart |
 | Forget the opened chests | stop, `sudo rm /opt/botw-server/chests.txt`, start |
+| Forget the shared shrines and towers | stop, `sudo rm /opt/botw-server/found.txt`, start |
 
 **Backup.** On the machine:
 
@@ -116,7 +117,7 @@ sudo chown -R botw:botw /opt/botw-server
 sudo systemctl start botw-server
 ```
 
-Settings, saves and chests stay: they are not in the package. New settings are added to `server.cfg` at the first start. The players need the mod of the same version.
+Settings, saves, chests and what was found stay: they are not in the package. New settings are added to `server.cfg` at the first start. The players need the mod of the same version.
 
 **Take over the saves of the server on the PC.** Stop both servers. On the PC:
 
@@ -124,6 +125,7 @@ Settings, saves and chests stay: they are not in the package. New settings are a
 cd C:\BOTW-Multiplayer\build\server
 scp -r players USER@VM_IP:
 scp chests.txt USER@VM_IP:          # only if there is one
+scp found.txt USER@VM_IP:           # likewise: the shared shrines and towers
 ```
 
 On the machine:
@@ -131,6 +133,7 @@ On the machine:
 ```bash
 sudo cp -r ~/players /opt/botw-server/
 [ -f ~/chests.txt ] && sudo cp ~/chests.txt /opt/botw-server/
+[ -f ~/found.txt ] && sudo cp ~/found.txt /opt/botw-server/
 sudo chown -R botw:botw /opt/botw-server
 sudo systemctl start botw-server
 ```

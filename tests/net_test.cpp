@@ -1328,7 +1328,7 @@ struct Store final : SaveStore {
     std::mutex lock;
     std::map<std::string, std::string> files, changed, round;
     bool ready = false;
-    int clears = 0, kept = 0;
+    int clears = 0, kept = 0, breaks = 0;
     std::map<std::string, std::string>::iterator at;
     std::string current;
     void Clear() override {
@@ -1338,6 +1338,7 @@ struct Store final : SaveStore {
     }
     bool Put(const char* f, size_t at_, const uint8_t* d, size_t n, size_t whole) override {
         std::lock_guard g(lock);
+        if (n && breaks-- > 0) return false;               // the connection ends in the middle of it
         std::string& s = files[f];
         s.resize(whole);
         if (n) memcpy(s.data() + at_, d, n);
@@ -1451,8 +1452,10 @@ static void SecondLogin(const std::filesystem::path& home) {          // of some
     }
     std::filesystem::remove(save);
     std::filesystem::rename(home / "away", save);
+    other.breaks = 1;
     Playing b(s.server->Port(), "Zelda", "Triforce 1", &other);
     Check(Until([&] { return other.Is("option.sav", "music"); }) && a.Shown("from somewhere else"), "one that is let in does, also on a full server");
+    Check(other.Look(&Store::clears) == 2, "a save that doesn't come whole the first time comes anew");
 }
 
 static void NewAccount(const std::filesystem::path& home) {
