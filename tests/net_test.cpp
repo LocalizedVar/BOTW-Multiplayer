@@ -1706,8 +1706,11 @@ static void NotNow(const std::filesystem::path& home) {
             seen += now != last;
             last = now;
         }
-        Check(store.Look(&Store::kept) == 1 && net::Milliseconds() - from > 1200 && !a.Shown("Connection lost"),
-              "a save over a slow line arrives, however long it takes");
+        const uint64_t took = net::Milliseconds() - from;
+        Check(!a.Shown("Connection lost"), "over a slow line nobody is taken for gone while a save is on its way");
+        Check(store.Look(&Store::kept) == 1, "and it arrives, however long it takes");
+        Check(took > 1200, "which was longer than that silence");
+        if (took <= 1200 || took > 15000) printf("      it took %u ms\n", static_cast<unsigned>(took));
         Check(seen > 5, "and the others see the player move meanwhile");
     }
 }
