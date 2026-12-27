@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ.get('BOTW_MODDING_SDK', os.path.join(HERE, '..', 'BOTW-ModdingSDK'))
-SDK_COMMIT = '6e6ed29'                                     # raise it when the mod uses something newer
+SDK_COMMIT = '3d15ff4'                                     # raise it when the mod uses something newer
 
 
 SERVER = ['server/server.cpp', 'server/together.cpp', 'server/party.cpp', 'server/accounts.cpp', 'server/config.cpp', 'server/plugins.cpp']

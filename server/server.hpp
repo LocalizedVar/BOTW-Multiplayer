@@ -23,10 +23,11 @@ struct ServerSetup {
     // The usual values of server.cfg. What they mean is said where it is written: main.cpp.
     size_t mostPlayers = 16;
     bool allowClientSaves = true, sharedProgression = false, sharedWorld = true, pvp = true, pvpSlowTime = false, friendlyFire = false;
-    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true, helpUp = true;
+    bool nameTags = true, findPlayers = true, warpToPlayers = true, sharedTime = true, sharedWeather = true, helpUp = true, sharedDiscoveries = false;
     double hour = 8;                                       // when the server starts
     std::filesystem::path players = "players";             // the saves; only used without allowClientSaves
     std::filesystem::path chests;                          // the file with the opened ones; empty: forgotten when the server ends
+    std::filesystem::path found;                           // likewise, for shrines and towers
     unsigned helloMs = 10000, silenceMs = 30000;           // time to get in, and to say anything afterwards
     std::function<void(const std::string&)> say = [](const std::string&) {};
 };
@@ -105,6 +106,9 @@ private:
     bool TakeHelpUp(Peer& p, Reader& fields);
     bool TakeBeaten(Peer& p, Reader& fields);
     void SetDown(Peer& p, bool down);
+    void ReadFound();
+    void SendAllFound(uint32_t to);
+    bool TakeFound(Peer& p, Reader& fields);
     void Accept();
     bool Read(Peer& p);                                    // false: hang up
     bool Take(Peer& p, Kind kind, Reader fields);
@@ -147,6 +151,7 @@ private:
     // By their numbers on the map: a name can be made up in many ways for one number.
     struct Chest { std::string name, item, who; };
     std::map<uint32_t, Chest> m_Chests;                    // opened ones, and by whom first
+    std::map<uint8_t, std::string> m_Found;                // shrines and towers, and by whom first
     struct Claimed { uint32_t who; uint64_t since; };
     std::map<uint32_t, Claimed> m_Claims;                  // chests that are being opened
     struct GoneThing { std::string name; uint32_t who; uint64_t since; };

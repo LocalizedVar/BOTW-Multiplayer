@@ -86,6 +86,11 @@ bool Client::Gone(const char* thing) {
     Lock l(m_Busy);
     return m_Gone.Add(n);
 }
+bool Client::Found(uint8_t what) {
+    if (!GoodFind(what)) return true;
+    Lock l(m_Busy);
+    return m_Found.Add(what);
+}
 void Client::Taken(uint32_t number) {
     Lock l(m_Busy);
     for (const auto& t : m_Taken) if (t.number == number) return;
@@ -242,7 +247,8 @@ bool Client::Work(uint64_t now) {
         if ((dressed && !Send(look)) || (hurt && !Send(health)) || (any && !Send(here)) || (falls && !Send(down))) return false;
     }
     if (!SendWaiting(m_Chests, Kind::Opened, [](Writer& m, const Chest& c) { m.Text(c.chest).Text(c.item); }) ||
-        !SendWaiting(m_Gone, Kind::Gone, [](Writer& m, const Name& n) { m.Text(n.text); }) || !SendTaken())
+        !SendWaiting(m_Gone, Kind::Gone, [](Writer& m, const Name& n) { m.Text(n.text); }) ||
+        !SendWaiting(m_Found, Kind::Found, [](Writer& m, uint8_t what) { m.U8(what); }) || !SendTaken())
         return false;
     size_t addons;
     { Lock l(m_Busy); addons = m_AddonSize; }
@@ -466,7 +472,7 @@ bool Client::Take(Kind kind, Reader fields) {
             return true;
         }
         case Kind::Rules: case Kind::Claim: case Kind::Gone: case Kind::Mobs: case Kind::Hit: case Kind::Strike: case Kind::Drop: case Kind::Taken:
-        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp:
+        case Kind::RulesNow: case Kind::Time: case Kind::Weather: case Kind::Warp: case Kind::HelpUp: case Kind::Found:
             return !setup.world || TakeWorld(kind, fields);
         case Kind::SaveFile: case Kind::SaveData: case Kind::SaveEnd: return m_Mode == kTheirs && TakeSave(kind, fields);
         case Kind::SaveKept:
@@ -559,6 +565,11 @@ bool Client::TakeWorld(Kind kind, Reader& fields) {
     } else if (kind == Kind::HelpUp) {
         const uint32_t who = fields.U32();
         if (fields.Ok()) to.HelpedUp(who);
+    } else if (kind == Kind::Found) {
+        const uint8_t what = fields.U8();
+        char who[kMaxText + 1];
+        fields.Text(who);
+        if (fields.Ok() && GoodFind(what)) to.Found(what, who);
     } else {
         const uint32_t number = fields.U32(), who = fields.U32();
         if (!fields.Ok()) return true;

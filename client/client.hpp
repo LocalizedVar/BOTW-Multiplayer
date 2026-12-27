@@ -63,6 +63,7 @@ public:
     virtual void Weather(uint8_t climate, uint8_t weather) = 0;
     virtual void Warp(const Place& to) = 0;
     virtual void HelpedUp(uint32_t who) = 0;               // see Kind::Down
+    virtual void Found(uint8_t what, const char* who) = 0; // see Kind::Found. May come again
 protected:
     ~WorldEvents() = default;
 };
@@ -121,6 +122,7 @@ public:
     unsigned Others(Other* out, unsigned most);
     bool NameOf(uint32_t number, char (&out)[kMaxName + 1]);               // of another player
     bool Gone(const char* thing);                          // is told as soon as there is a server. False: too many are waiting
+    bool Found(uint8_t what);                              // likewise
     void Taken(uint32_t number);                           // of something someone has dropped. Likewise, if it is still the same world then
     // These are for now or never: false when offline, or too much at once.
     bool Claim(const char* chest);
@@ -186,6 +188,7 @@ private:
     struct Name { char text[kMaxChest]; };
     Waiting<Chest, 64> m_Chests;
     Waiting<Name, 1024> m_Gone;
+    Waiting<uint8_t, kFinds> m_Found;
     // What we have taken, until the server has said so to all: only then nothing of it can come any more.
     struct { uint32_t number; bool sent; } m_Taken[256] = {};
     unsigned m_NextTaken = 0;

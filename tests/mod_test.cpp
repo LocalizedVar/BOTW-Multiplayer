@@ -1,7 +1,9 @@
-// The saves of a session (mod/session_saves.cpp) without a game: the files are in memory. Needs the ModdingSDK, for its names of things.
+// Parts of the mod without a game: finds.hpp, and the saves of a session (session_saves.cpp), with the files in memory.
+// Needs the ModdingSDK, for its names of things.
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,6 +35,7 @@ void DeleteFolder(const char*) {}
 void RedirectFiles(RedirectFunction redirect, CommitFunction commit) { g_Redirect = redirect; g_Commit = commit; }
 }  // namespace base
 
+#include "mod/finds.hpp"
 #include "mod/session_saves.cpp"
 
 static void Write(const char* name, const std::string& content) {          // as the game does
@@ -55,7 +58,43 @@ static std::string Send(bool kept = true) {                // one round of the c
     return out;
 }
 
+static void FindsInAGame() {                               // mod/finds.hpp
+    Finds finds;
+    std::set<int> save{3, 121}, told;
+    std::string said;
+    int puts = 0;
+    bool open = true;                                      // the others' may be put there
+    const auto round = [&](int rounds) {
+        for (int i = 0; i < rounds * 28; ++i)
+            finds.Frame(open, [&](uint8_t w) { return save.contains(w); }, [&](uint8_t w) { ++puts; return w != 9 && save.insert(w).second; },
+                        [&](uint8_t w) { return told.insert(w).second; }, [&](const char* t) { said += std::string(t) + ";"; });
+    };
+    round(2);
+    Check(told.empty(), "what a save has when it is loaded is no news");
+    save.insert(5);
+    round(1);
+    Check(told == std::set<int>{5}, "a shrine found while playing is");
+    open = false;
+    finds.Heard(7, "Zelda");
+    finds.Heard(122, "");
+    finds.Heard(8, "");
+    finds.Heard(9, "");
+    finds.Heard(3, "");
+    finds.Heard(127, "Zelda");
+    round(2);
+    Check(!puts, "nothing is put into a save before the first tower");
+    open = true;
+    round(10);
+    Check(save == std::set<int>{3, 5, 7, 8, 121, 122} && puts == 3 + 5 && told.size() == 1, "then all of the others', and what isn't there is given up");
+    Check(said == "Zelda has found a shrine. It is on your map;On your map from the others: 1 shrine and 1 tower;", "and the player reads of it");
+    save = {3};
+    finds.Loaded();
+    round(3);
+    Check(save == std::set<int>{3, 7, 8, 122} && told.size() == 1 && said.size() < 110, "with an older save they come again, without a word");
+}
+
 int main() {
+    FindsInAGame();
     const auto mb = [](double n, char c) { return std::string(static_cast<size_t>(n * (1 << 20)), c); };
     saves::Start();
     saves::Store()->Clear();

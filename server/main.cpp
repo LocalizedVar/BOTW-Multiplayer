@@ -1,4 +1,4 @@
-// BOTW-Multiplayer-Server, for Windows and Linux. All its files are next to it: server.cfg, plugins/, players/, chests.txt.
+// BOTW-Multiplayer-Server, for Windows and Linux. All its files are next to it: server.cfg, plugins/, players/, chests.txt, found.txt.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -92,8 +92,13 @@ int main(int argc, char** argv) {
         "true:  who loses the last heart while a friend is near doesn't die at once: the friend has half a minute to come and help them up.\n"
         "       Friends are all, or with teams those of the same one. Not when another player has done it.\n"
         "false: they die as usual.");
+    setup.sharedDiscoveries = config.Yes("SharedDiscoveries", setup.sharedDiscoveries,
+        "true:  a shrine that one player finds is marked on everyone's map, and a tower that one activates uncovers its region for all.\n"
+        "       Only from the first tower of the story on, which everyone does alone. What was found is kept in found.txt.\n"
+        "false: everyone finds their own.");
     setup.players = home / "players";
     setup.chests = home / "chests.txt";
+    setup.found = home / "found.txt";
     for (const std::string& line : config.Complaints()) Say("server.cfg: " + line);
 
     mp::Server server(setup);

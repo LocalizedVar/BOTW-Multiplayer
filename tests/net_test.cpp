@@ -191,6 +191,7 @@ struct Playing final : WorldEvents {    // a client on its own thread
     void Weather(uint8_t climate, uint8_t weather) override { Note("weather %d %d;", climate, weather); }
     void Warp(const Place& to) override { Note("warp %s %.0f;", to.map, to.x); }
     void HelpedUp(uint32_t who) override { Note("helped by %u;", who); }
+    void Found(uint8_t what, const char* who) override { Note("found %u %s;", what, who); }
 };
 
 template <class F>
@@ -1030,6 +1031,46 @@ static void HelpingUp() {
     Check(!down(a, "Sidon"), "without the rule nobody can be helped");
 }
 
+// ---- shrines and towers -----------------------------------------------------
+
+static void FoundThings(const std::filesystem::path& home) {
+    ServerSetup setup;
+    setup.port = 0;
+    setup.found = home / "found.txt";
+    setup.sharedDiscoveries = true;
+    {
+        Running s(setup);
+        const uint16_t p = s.server->Port();
+        Playing a(p, "Zelda"), b(p, "Sidon");
+        Until([&] { return s.players == 2; });
+        a.client.Found(12);
+        a.client.Found(kFirstTower + 3);
+        a.client.Found(kFirstTower + kStoryTower);
+        Check(Until([&] { return b.Heard("found 12 Zelda;found 123 Zelda;"); }) && !b.Heard("found 127"),
+              "what one finds the others hear of, but the story's tower");
+        b.client.Found(12);
+        b.client.Found(0);
+        Check(Until([&] { return a.Heard("found 0 Sidon;"); }) && !a.Heard("found 12 "), "each only once");
+        Playing c(p, "Impa");
+        Check(Until([&] { return c.Heard("found 0 ;found 12 ;found 123 ;"); }), "who comes later hears of all");
+    }
+    std::ofstream(home / "found.txt", std::ios::app) << "tower 07 Zelda\nshrine 120 Zelda\ntower 16 Zelda\nshrine 5\ncave 1 Zelda\nshrine 044 Mipha";
+    setup.sharedDiscoveries = false;
+    {
+        Host host;
+        Running s(setup, {}, &host);
+        const uint16_t p = s.server->Port();
+        Check(s.Said("5 lines make no sense"), "broken lines in found.txt are reported");
+        Playing a(p, "Zelda"), b(p, "Sidon");
+        Until([&] { return s.players == 2 && a.Heard("rules") && b.Heard("rules"); });
+        b.client.Found(50);
+        net::Sleep(200);
+        Check(!a.Heard("found"), "without SharedDiscoveries nobody hears of anything");
+        host.Do(a, [&] { s.server->SetRule("SharedDiscoveries", true); });
+        Check(Until([&] { return a.Heard("found 0 ;found 12 ;found 44 ;found 123 ;"); }) && !a.Heard("found 50"), "until a plugin turns it on");
+    }
+}
+
 static void TimeAndWeather() {
     using namespace clock_right;
     Check(What(12, 12.05f, false) == kFine && What(12, 11.95f, false) == kFine && What(0.02f, 23.98f, false) == kFine,
@@ -1691,7 +1732,7 @@ int main(int argc, char** argv) {    // net_test <part> <folder with the plugins
     } else if (part == "joining") Joining();
     else if (part == "world") World();
     else if (part == "links") Links();
-    else if (part == "chests") Chests(home);
+    else if (part == "chests") { Chests(home); FoundThings(home); }
     else if (part == "things") Things();
     else if (part == "lost") {
         Lost();

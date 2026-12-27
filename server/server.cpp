@@ -99,6 +99,7 @@ void Server::Send(uint32_t player, const char* channel, const void* data, size_t
 
 bool Server::Start(std::string& why) {
     ReadChests();
+    ReadFound();
     sockaddr_in at{};
     at.sin_family = AF_INET;
     at.sin_port = htons(m_Setup.port);
@@ -241,6 +242,7 @@ bool Server::Take(Peer& p, Kind kind, Reader fields) {
         case Kind::Down: return TakeDown(p, fields);
         case Kind::HelpUp: return TakeHelpUp(p, fields);
         case Kind::Beaten: return TakeBeaten(p, fields);
+        case Kind::Found: return TakeFound(p, fields);
         case Kind::Addon: {
             char channel[kMaxText + 1];
             fields.Text(channel);

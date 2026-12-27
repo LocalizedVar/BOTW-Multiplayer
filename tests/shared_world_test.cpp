@@ -38,6 +38,7 @@ int InPouch(const char*) { return g_InPouch; }
 }  // namespace botw
 namespace fights { void Struck(uint32_t, uint16_t, bool) {} }
 namespace help { void HelpedUp(uint32_t) {} }
+namespace discoveries { void Heard(uint8_t, const char*) {} }
 namespace together {
 void Joined() {}
 void Time(float, bool) {}

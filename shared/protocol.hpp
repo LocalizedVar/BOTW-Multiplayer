@@ -83,6 +83,7 @@ enum class Kind : uint8_t {
     Down = 38,       // c: u8 1 = the player has lost the last heart and lies there until someone helps, 0 = not any more. s: u32 number, the same
     HelpUp = 39,     // c: u32 whom. s: u32 who has helped this player up
     Beaten = 40,     // c: u32 which player it was or 0: the player's hearts are gone, and nobody can help
+    Found = 41,      // c: u8 which shrine or tower, see GoodFind(). s: the same, text by whom: "" if that was before this player came
 
     // Everything else.
     Say = 30,        // s: text for the screen
@@ -104,12 +105,16 @@ struct Look {                                              // names of the game;
 
 enum Again : uint8_t { kForGood, kOtherPassword, kLater };                   // after Refused, what trying again needs: nothing helps; another password; a while
 
-enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16, kHelpUp = 32 };
+enum Rule : uint16_t { kPvP = 1, kPvPSlowTime = 2, kSharedWorld = 4, kSharedTime = 8, kSharedWeather = 16, kHelpUp = 32, kSharedDiscoveries = 128 };
                                                                 // kPvPSlowTime: flurry rush and slow time while aiming stay as they are
 
 // The name is shown; where they are; one may go there; a friend: of the same team, or both of none.
 enum Tag : uint8_t { kTagName = 1, kTagFind = 2, kTagWarp = 4, kTagFriend = 8 };
 inline constexpr uint8_t kNoClimate = 255, kNatural = 255, kMostClimates = 32, kWeathers = 9;             // the numbers are the game's
+
+// Shrines are 0 to 119, towers kFirstTower + 1 to 15: the numbers in the game's names. One tower belongs to the story, everyone needs their own.
+inline constexpr uint8_t kFirstTower = 120, kFinds = kFirstTower + 16, kStoryTower = 7;
+inline constexpr bool GoodFind(uint8_t what) { return what < kFinds && what != kFirstTower && what != kFirstTower + kStoryTower; }
 
 struct Mob {                                               // an enemy that belongs to the map
     uint32_t number;                                       // on the map

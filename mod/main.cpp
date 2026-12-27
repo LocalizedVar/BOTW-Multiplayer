@@ -5,6 +5,7 @@
 //   players         the others, as Link
 //   shared_world    what is taken, broken or killed is gone for all; with enemies, loose (things that lie around) and news (what waits for the game)
 //   shared_chests   chests others have opened
+//   discoveries     shrines and towers others have found
 //   fights          players against each other
 //   help            who loses the last heart near a friend can be helped up
 //   together        the same time and weather for all, and going to another player
@@ -22,6 +23,7 @@
 #include "comfort.hpp"
 #include "console.hpp"
 #include "dev/remote.hpp"
+#include "discoveries.hpp"
 #include "fights.hpp"
 #include "folder.hpp"
 #include "help.hpp"
@@ -208,6 +210,7 @@ void ModMain() {
     players::Start(g_Client);
     shared_chests::Start(g_Client, Show);
     shared_world::Start(g_Client);
+    discoveries::Start(g_Client, Show);
     fights::Start(g_Client, Show);
     help::Start(g_Client, Show);
     together::Start(g_Client, Show);

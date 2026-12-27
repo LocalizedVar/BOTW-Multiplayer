@@ -89,14 +89,14 @@ void Server::ForgetPlayer(Peer& p) {
 uint16_t Server::RuleBits() const {
     return static_cast<uint16_t>((m_Setup.pvp ? kPvP : 0) | (m_Setup.pvpSlowTime ? kPvPSlowTime : 0) | (m_Setup.sharedWorld ? kSharedWorld : 0) |
                                  (m_Setup.sharedTime ? kSharedTime : 0) | (m_Setup.sharedWeather ? kSharedWeather : 0) |
-                                 (m_Setup.helpUp ? kHelpUp : 0));
+                                 (m_Setup.helpUp ? kHelpUp : 0) | (m_Setup.sharedDiscoveries ? kSharedDiscoveries : 0));
 }
 
 bool Server::SetRule(const std::string& name, bool on) {
     const struct { const char* name; bool* value; } all[] = {
         {"PvP", &m_Setup.pvp}, {"PvPSlowTime", &m_Setup.pvpSlowTime}, {"FriendlyFire", &m_Setup.friendlyFire}, {"NameTags", &m_Setup.nameTags},
         {"FindPlayers", &m_Setup.findPlayers}, {"WarpToPlayers", &m_Setup.warpToPlayers}, {"SharedTime", &m_Setup.sharedTime},
-        {"SharedWeather", &m_Setup.sharedWeather}, {"HelpUp", &m_Setup.helpUp}};
+        {"SharedWeather", &m_Setup.sharedWeather}, {"HelpUp", &m_Setup.helpUp}, {"SharedDiscoveries", &m_Setup.sharedDiscoveries}};
     for (const auto& r : all) {
         if (!SameName(name, r.name)) continue;
         if (*r.value == on) return true;
@@ -107,6 +107,7 @@ bool Server::SetRule(const std::string& name, bool on) {
         if (r.value == &m_Setup.nameTags || r.value == &m_Setup.findPlayers || r.value == &m_Setup.warpToPlayers) SendTags();
         if (r.value == &m_Setup.sharedTime && on) SendTime(0, false);
         if (r.value == &m_Setup.sharedWeather) WeatherAnew();
+        if (r.value == &m_Setup.sharedDiscoveries && on) SendAllFound(0);
         m_Setup.say(std::string(r.name) + " is " + (on ? "on" : "off") + " now");
         return true;
     }
@@ -260,6 +261,7 @@ void Server::Introduce(Peer& p) {                          // after everyone has
         Send(p, m);
     }
     SendTime(p.number, false);
+    if (m_Setup.sharedDiscoveries) SendAllFound(p.number);
     if (m_Setup.sharedWeather && m_Weather != kNatural) SendWeather(p.number, kNoClimate, m_Weather);
 }
 

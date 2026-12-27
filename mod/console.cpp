@@ -95,32 +95,34 @@ void Console::Draw(Canvas& c, mp::Client& client, uint16_t rules) {
     c.Rule(240, 98, 800, Pal::kLine);
     c.Diamond(640, 99, 6, Pal::kGold);
 
-    Panel(c, 90, 130, 680, 250);
-    c.Text(f, 116, 144, 22, "Yours, on this console only", Pal::kDim);
+    Panel(c, 90, 130, 680, 208);
+    c.Text(f, 116, 142, 22, "Yours, on this console only", Pal::kDim);
     for (int r = 0; r < kRows; ++r) {
-        const float y = 186 + 58 * static_cast<float>(r);
+        const float y = 176 + 50 * static_cast<float>(r);
         const bool on = r == m_Row && !m_OnPlayers;
         Row(c, 116, y, 628, on, true);
         const int v = Get(r);
         c.Text(f, 134, y + 6, 27, kNames[r], on ? Pal::kSelect : Pal::kText);
         c.Text(f, 726, y + 6, 27, v == 0 ? "Off" : v == 1 ? "On" : "All", v ? Pal::kGold : Pal::kOff, Align::Right);
     }
-    c.TextFit(f, 430, 394, 21, 680, kAbout[m_Row], Pal::kDim, Align::Center);
+    c.TextFit(f, 430, 346, 21, 680, kAbout[m_Row], Pal::kDim, Align::Center);
 
     const bool in = client.Now() == mp::State::Online;
-    Panel(c, 90, 440, 680, 184);
-    c.Text(f, 116, 454, 22, "The server's, in its server.cfg", Pal::kDim);
+    Panel(c, 90, 384, 680, 240);
+    c.Text(f, 116, 394, 22, "The server's, in its server.cfg", Pal::kDim);
     const struct { const char* name; bool on;
     } theirs[] = {{"Players can hurt each other", (rules & mp::kPvP) != 0},
                   {"Flurry rush and slow time near other players", !(rules & mp::kPvP) || (rules & mp::kPvPSlowTime)},
                   {"Items, enemies and boxes are shared", (rules & mp::kSharedWorld) != 0},
                   {"The same time of day for all", (rules & mp::kSharedTime) != 0},
-                  {"The same weather for all in one region", (rules & mp::kSharedWeather) != 0}};
-    float y = 484;
+                  {"The same weather for all in one region", (rules & mp::kSharedWeather) != 0},
+                  {"Friends can help each other up", (rules & mp::kHelpUp) != 0},
+                  {"Shrines and towers are found for all", (rules & mp::kSharedDiscoveries) != 0}};
+    float y = 424;
     for (const auto& t : theirs) {
-        c.TextFit(f, 134, y, 21, 500, t.name, in ? Pal::kText : Pal::kOff);
-        c.Text(f, 726, y, 21, !in ? "-" : t.on ? "On" : "Off", in && t.on ? Pal::kGold : Pal::kOff, Align::Right);
-        y += 27;
+        c.TextFit(f, 134, y, 19, 500, t.name, in ? Pal::kText : Pal::kOff);
+        c.Text(f, 726, y, 19, !in ? "-" : t.on ? "On" : "Off", in && t.on ? Pal::kGold : Pal::kOff, Align::Right);
+        y += 21;
     }
 
     DrawPlayers(c, client);
