@@ -18,8 +18,6 @@ Made for versions 1.0.0, 1.6.0, 1.8.1, 1.8.2 and 1.9.0 of the game.
 
 It is the plain game: the randomizer and this can't run together.
 
-**Closed source.** Nothing in here is to be passed on.
-
 | Path | What |
 |---|---|
 | `shared/` | `protocol.hpp`: what client and server say to each other, both are built from it. `text.hpp`: small helpers for texts. `sha256.hpp`: the login. `sockets.hpp`: the network of Windows and Linux |
@@ -198,11 +196,3 @@ each other one within 250 m in the same place; the server leaves it out for the 
 -   The opening scene of a new game can't be skipped: the game doesn't treat it as one that can.
 
 **Not tried:** a time of day after 11:00 (the save of the test is at the beginning of the game, which holds it back), Link himself waiting at a fire or sleeping while others are there (only the other way round), going to someone in a shrine or a Divine Beast, `HideAndSeek` and `Hunt` with people, two PCs, the internet, more than two games, flurry rush against `PvPSlowTime`, a Molduga, being down while climbing, swimming or on a horse, a fairy while a friend is near, Master Mode, other enemies than Bokoblins and one Talus, a server with `SharedWorld` or `PvP` off in the game (only in the tests), climbing, swimming and gliding, all sets of armour, a real Switch.
-
-## Names of releases
-
-`[Project]-[Project version]-[Platform]-[BOTW version]-EMU`, for the release and its zip file. The platform and what follows are left out where they don't apply.
-
--   `Randomizer-1.1.1-SWITCH-1.9.0-EMU`: the randomizer 1.1.1 for Breath of the Wild 1.9.0 on the Switch, run in an emulator.
--   `EMU` says it is for emulators; a version for a real console would end differently.
--   The same rule holds for BOTW-Randomizer, BOTW-ModdingSDK and BOTW-Multiplayer.
